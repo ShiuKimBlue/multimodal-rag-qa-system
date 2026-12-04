@@ -1,0 +1,52 @@
+services:
+  - type: web
+    name: multimodal-rag-backend
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.13
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: ALLOWED_ORIGIN_REGEX
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_BASE_URL
+        value: https://api.deepseek.com/v1
+      - key: DEFAULT_MODEL
+        value: deepseek-flash
+      - key: EMBEDDING_API_KEY
+        sync: false
+      - key: EMBEDDING_BASE_URL
+        value: https://api.openai.com/v1
+      - key: EMBEDDING_MODEL
+        value: text-embedding-3-small
+      - key: ASR_API_KEY
+        sync: false
+      - key: ASR_BASE_URL
+        value: https://dashscope.aliyuncs.com/compatible-mode/v1
+      - key: ASR_MODEL
+        value: qwen3-asr-flash
+      - key: MINERU_API_KEY
+        sync: false
+      - key: MINERU_BASE_URL
+        value: https://mineru.net
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: DEMO_RATE_LIMIT_PER_MINUTE
+        value: "12"
+      - key: DEMO_DAILY_REQUEST_CAP
+        value: "200"
+      - key: LANGSMITH_TRACING
+        value: "false"
+      - key: LANGSMITH_API_KEY
+        sync: false
+      - key: LANGSMITH_PROJECT
+        value: multimodal-rag-system

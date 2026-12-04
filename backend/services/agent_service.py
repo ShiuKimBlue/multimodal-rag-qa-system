@@ -1,0 +1,304 @@
+import re
+from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List
+
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
+from langchain_core.tools import tool
+from langchain_openai import ChatOpenAI
+from loguru import logger
+
+from core.config import settings
+from core.security import ProviderConfig
+from core.tracing import build_run_config
+from services.rag_store import rag_store
+
+
+SYSTEM_PROMPT = """你是一个严谨、专业的多模态 RAG 智能问答助手。
+
+核心工作准则：
+1. 当用户提问涉及知识库文档、政府政策条款、电梯技术参数、工程方案或报价测算时，你必须先调用 `retrieve_knowledge` 工具检索相关知识片段，再基于检索结果回答。
+2. 引用格式要求（严格遵守）：
+   - 依据 `retrieve_knowledge` 返回的编号片段回答时，必须在对应句末或论点处紧跟 `[1]`、`[2]` 等引用角标。
+   - 仅引用本次工具实际返回过的编号，严禁凭空编造引用编号或页码。
+   - 不要在回答末尾手动重复列出“参考来源清单”，系统会自动根据你的 `[n]` 角标生成交互式溯源抽屉。
+3. 当用户附带图片或语音转写文本时：
+   - 结合图片可见内容、语音转写文字与知识库检索结果联合分析作答。
+   - 若知识库中未检索到相关信息，必须明确说明“当前知识库未收录该依据”，切勿臆测参数。"""
+
+
+def extract_references_from_content(
+    content: str, retrieved_chunks: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """从模型回答中按首次出现顺序提取有效 [n] 引用并去重（严格校验 1 <= n <= len）。"""
+    if not content or not retrieved_chunks:
+        return []
+
+    seen: set[int] = set()
+    references: List[Dict[str, Any]] = []
+    for match in re.findall(r"\[(\d+)\]", content):
+        ref_num = int(match)
+        if ref_num < 1 or ref_num > len(retrieved_chunks):
+            continue
+        if ref_num in seen:
+            continue
+        seen.add(ref_num)
+        chunk = retrieved_chunks[ref_num - 1]
+        references.append(
+            {
+                "id": ref_num,
+                "text": chunk["text"],
+                "source": chunk["source"],
+                "page": chunk["page"],
+                "chunk_id": chunk["chunk_id"],
+                "score": chunk.get("score", 0.0),
+                "parser": chunk.get("parser", "pymupdf"),
+                "source_info": chunk["source_info"],
+            }
+        )
+    return references
+
+
+def _extract_chunk_text(chunk_content: Any) -> str:
+    if isinstance(chunk_content, str):
+        return chunk_content
+    if isinstance(chunk_content, list):
+        pieces: list[str] = []
+        for item in chunk_content:
+            if isinstance(item, dict) and item.get("type") == "text" and item.get("text"):
+                pieces.append(str(item["text"]))
+        return "".join(pieces)
+    return ""
+
+
+def _build_human_message(
+    text: str,
+    images: List[str] | None = None,
+    audios: List[Dict[str, str]] | None = None,
+    *,
+    include_images: bool = True,
+) -> HumanMessage:
+    blocks: List[Dict[str, Any]] = []
+    clean_text = (text or "").strip()
+    if clean_text:
+        blocks.append({"type": "text", "text": clean_text})
+
+    for item in audios or []:
+        transcript = (item.get("transcription") or "").strip()
+        fname = item.get("filename") or "音频"
+        if transcript:
+            blocks.append({"type": "text", "text": f"[语音转写 - {fname}] {transcript}"})
+
+    valid_images = [img for img in (images or []) if isinstance(img, str) and img.startswith("data:image")]
+    if valid_images:
+        if include_images:
+            for data_url in valid_images:
+                blocks.append({"type": "image_url", "image_url": {"url": data_url}})
+        else:
+            blocks.append({"type": "text", "text": f"[历史图片附件 × {len(valid_images)}]"})
+
+    if len(blocks) == 1 and blocks[0]["type"] == "text":
+        return HumanMessage(content=blocks[0]["text"])
+    if not blocks:
+        return HumanMessage(content="请分析我上传的内容。")
+    return HumanMessage(content=blocks)
+
+
+def build_langchain_messages(
+    history: List[Dict[str, Any]],
+    current_message: str,
+    images: List[str] | None = None,
+    audios: List[Dict[str, str]] | None = None,
+) -> List[BaseMessage]:
+    # 仅保留最近 2 条历史用户消息的原图，避免多轮对话触发网关 413 体积超限
+    user_indices = [idx for idx, item in enumerate(history) if item.get("role") == "user"]
+    keep_image_indices = set(user_indices[-2:])
+
+    messages: List[BaseMessage] = []
+    for idx, item in enumerate(history):
+        role = item.get("role")
+        if role == "user":
+            messages.append(
+                _build_human_message(
+                    text=item.get("content", ""),
+                    images=item.get("images"),
+                    audios=item.get("audio_transcriptions"),
+                    include_images=idx in keep_image_indices,
+                )
+            )
+        elif role == "assistant":
+            text = (item.get("content") or "").strip()
+            if text:
+                messages.append(AIMessage(content=text))
+
+    messages.append(
+        _build_human_message(
+            text=current_message,
+            images=images,
+            audios=audios,
+            include_images=True,
+        )
+    )
+    return messages
+
+
+def _format_friendly_llm_error(exc: Exception, model_name: str, has_images: bool) -> str:
+    msg = str(exc)
+    lower = msg.lower()
+    if has_images and any(k in lower for k in ("image_url", "multimodal", "vision", "unknown variant")):
+        return f"当前模型 ({model_name}) 不支持图片输入，请在「设置」或顶栏切换为支持视觉的模型（如 deepseek-flash / LongCat-2.5 / gpt-4o）。"
+    if "401" in lower or "unauthorized" in lower or "authentication" in lower or "api key" in lower:
+        return "API Key 认证失败，请检查「设置」中的 API Key 与 Base URL 是否匹配。"
+    if "429" in lower or "rate limit" in lower:
+        return "上游模型接口触发限流，请稍后再试或切换其他模型。"
+    return f"模型调用失败: {msg}"
+
+
+async def stream_rag_agent_response(
+    *,
+    message: str,
+    images: List[str],
+    audio_transcriptions: List[Dict[str, str]],
+    history: List[Dict[str, Any]],
+    kb_id: str,
+    top_k: int,
+    thread_id: str,
+    provider: ProviderConfig,
+    is_disconnected: Callable[[], Awaitable[bool]],
+) -> AsyncGenerator[Dict[str, Any], None]:
+    """基于 LangChain 1.x create_agent 编排持久 RAG 工具检索与 SSE 流式生成。"""
+    if not provider.llm_api_key:
+        yield {
+            "type": "error",
+            "error": "服务端未配置默认演示 LLM_API_KEY，请点击右上角「设置」填入您自己的 OpenAI 兼容 API Key（支持 DeepSeek / 美团 LongCat / OpenAI / 中转站）。",
+        }
+        return
+
+    retrieved_chunks: List[Dict[str, Any]] = []
+    seen_chunk_keys: set[str] = set()
+
+    @tool
+    async def retrieve_knowledge(query: str) -> str:
+        """从当前选定的持久化知识库中检索与问题最相关的政策、规范或方案文档片段。"""
+        hits = await rag_store.search(
+            kb_id=kb_id,
+            query=query,
+            top_k=top_k,
+            provider=provider,
+        )
+        if not hits:
+            return "当前知识库为空或未检索到相关内容。"
+
+        formatted_blocks: List[str] = []
+        for hit in hits:
+            key = hit["chunk_key"]
+            if key not in seen_chunk_keys:
+                seen_chunk_keys.add(key)
+                retrieved_chunks.append(hit)
+                ref_idx = len(retrieved_chunks)
+            else:
+                ref_idx = next(
+                    (i + 1 for i, c in enumerate(retrieved_chunks) if c["chunk_key"] == key),
+                    len(retrieved_chunks),
+                )
+            formatted_blocks.append(
+                f"[{ref_idx}] 来源: {hit['source']} (第 {hit['page']} 页)\n{hit['text']}"
+            )
+        return "\n\n---\n\n".join(formatted_blocks)
+
+    chat_model = ChatOpenAI(
+        model=provider.llm_model,
+        api_key=provider.llm_api_key,
+        base_url=provider.llm_base_url,
+        temperature=settings.temperature,
+        max_tokens=settings.max_tokens,
+        streaming=True,
+        timeout=60.0,
+    )
+
+    agent = create_agent(
+        model=chat_model,
+        tools=[retrieve_knowledge],
+        system_prompt=SYSTEM_PROMPT,
+    )
+
+    lc_messages = build_langchain_messages(
+        history=history,
+        current_message=message,
+        images=images,
+        audios=audio_transcriptions,
+    )
+
+    run_config = build_run_config(
+        thread_id=thread_id,
+        kb_id=kb_id,
+        model_name=provider.llm_model,
+        demo_mode=provider.using_demo_llm,
+        has_images=bool(images),
+        has_audio=bool(audio_transcriptions),
+    )
+
+    full_response = ""
+    reasoning_notified = False
+
+    yield {"type": "status", "stage": "thinking", "message": "Agent 正在分析问题并按需检索知识库..."}
+
+    try:
+        async for mode, payload in agent.astream(
+            {"messages": lc_messages},
+            config=run_config,
+            stream_mode=["updates", "messages"],
+        ):
+            if await is_disconnected():
+                logger.info(f"客户端中断流式连接: thread={thread_id}")
+                return
+
+            if mode == "updates" and isinstance(payload, dict):
+                if "tools" in payload and retrieved_chunks:
+                    yield {
+                        "type": "retrieval_done",
+                        "retrieved_count": len(retrieved_chunks),
+                        "sources": [
+                            {
+                                "id": idx + 1,
+                                "text": ch["text"],
+                                "source": ch["source"],
+                                "page": ch["page"],
+                                "chunk_id": ch["chunk_id"],
+                                "score": ch.get("score", 0.0),
+                                "parser": ch.get("parser", "pymupdf"),
+                                "source_info": ch["source_info"],
+                            }
+                            for idx, ch in enumerate(retrieved_chunks)
+                        ],
+                    }
+                    yield {"type": "status", "stage": "generating", "message": "正在结合检索证据生成回答..."}
+
+            elif mode == "messages" and isinstance(payload, tuple) and len(payload) == 2:
+                msg_chunk, metadata = payload
+                node_name = metadata.get("langgraph_node") if isinstance(metadata, dict) else ""
+                if node_name != "model" or not isinstance(msg_chunk, AIMessageChunk):
+                    continue
+                delta = _extract_chunk_text(msg_chunk.content)
+                if not delta and not full_response and not reasoning_notified:
+                    additional = getattr(msg_chunk, "additional_kwargs", None) or {}
+                    if additional.get("reasoning_content"):
+                        reasoning_notified = True
+                        yield {"type": "status", "stage": "reasoning", "message": "模型正在深度推理中..."}
+                if delta:
+                    full_response += delta
+                    yield {"type": "content_delta", "content": delta}
+
+        references = extract_references_from_content(full_response, retrieved_chunks)
+        yield {
+            "type": "message_complete",
+            "full_content": full_response,
+            "references": references,
+            "retrieved_count": len(retrieved_chunks),
+        }
+
+    except Exception as exc:
+        logger.error(f"Agent 流式响应异常: {type(exc).__name__}: {exc}")
+        yield {
+            "type": "error",
+            "error": _format_friendly_llm_error(exc, provider.llm_model, bool(images)),
+        }
