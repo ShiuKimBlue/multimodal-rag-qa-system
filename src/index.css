@@ -100,6 +100,249 @@
   }
 }
 
+/* Apple-inspired fluid transitions for Radix overlays, popovers, sheets, and tabs */
+@keyframes agy-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes agy-overlay-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes agy-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, calc(-50% + 10px), 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale(1);
+  }
+}
+
+@keyframes agy-dialog-out {
+  from {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-50%, calc(-50% + 8px), 0) scale(0.96);
+  }
+}
+
+@keyframes agy-select-in-bottom {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes agy-select-out-bottom {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -5px, 0) scale(0.96);
+  }
+}
+
+@keyframes agy-select-in-top {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes agy-select-out-top {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(0.96);
+  }
+}
+
+@keyframes agy-sheet-in-right {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes agy-sheet-out-right {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes agy-sheet-in-left {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes agy-sheet-out-left {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+
+@keyframes agy-sheet-in-bottom {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes agy-sheet-out-bottom {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
+@keyframes agy-sheet-in-top {
+  from {
+    transform: translate3d(0, -100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes agy-sheet-out-top {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, -100%, 0);
+  }
+}
+
+@keyframes agy-tab-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+[data-slot="dialog-overlay"][data-state="open"],
+[data-slot="sheet-overlay"][data-state="open"] {
+  animation: agy-overlay-in 240ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+[data-slot="dialog-overlay"][data-state="closed"],
+[data-slot="sheet-overlay"][data-state="closed"] {
+  animation: agy-overlay-out 180ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+[data-slot="dialog-content"][data-state="open"] {
+  will-change: transform, opacity;
+  animation: agy-dialog-in 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-slot="dialog-content"][data-state="closed"] {
+  will-change: transform, opacity;
+  animation: agy-dialog-out 170ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+[data-slot="select-content"][data-state="open"] {
+  will-change: transform, opacity;
+  animation: agy-select-in-bottom 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-slot="select-content"][data-state="closed"] {
+  will-change: transform, opacity;
+  animation: agy-select-out-bottom 140ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+[data-slot="select-content"][data-side="top"][data-state="open"] {
+  animation-name: agy-select-in-top;
+}
+
+[data-slot="select-content"][data-side="top"][data-state="closed"] {
+  animation-name: agy-select-out-top;
+}
+
+[data-slot="sheet-content"][data-state="open"],
+[data-slot="sheet-content"][data-state="closed"] {
+  will-change: transform;
+}
+
+[data-slot="sheet-content"][data-side="right"][data-state="open"] {
+  animation: agy-sheet-in-right 320ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+[data-slot="sheet-content"][data-side="right"][data-state="closed"] {
+  animation: agy-sheet-out-right 230ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+[data-slot="sheet-content"][data-side="left"][data-state="open"] {
+  animation: agy-sheet-in-left 320ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+[data-slot="sheet-content"][data-side="left"][data-state="closed"] {
+  animation: agy-sheet-out-left 230ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+[data-slot="sheet-content"][data-side="bottom"][data-state="open"] {
+  animation: agy-sheet-in-bottom 320ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+[data-slot="sheet-content"][data-side="bottom"][data-state="closed"] {
+  animation: agy-sheet-out-bottom 230ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+[data-slot="sheet-content"][data-side="top"][data-state="open"] {
+  animation: agy-sheet-in-top 320ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+[data-slot="sheet-content"][data-side="top"][data-state="closed"] {
+  animation: agy-sheet-out-top 230ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.agy-tab-panel {
+  animation: agy-tab-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -107,5 +350,29 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  [data-slot="dialog-overlay"][data-state="open"],
+  [data-slot="sheet-overlay"][data-state="open"],
+  [data-slot="select-content"][data-state="open"],
+  [data-slot="sheet-content"][data-state="open"] {
+    animation: agy-overlay-in 120ms ease both !important;
+  }
+
+  [data-slot="dialog-overlay"][data-state="closed"],
+  [data-slot="sheet-overlay"][data-state="closed"],
+  [data-slot="select-content"][data-state="closed"],
+  [data-slot="sheet-content"][data-state="closed"] {
+    animation: agy-overlay-out 100ms ease both !important;
+  }
+
+  [data-slot="dialog-content"][data-state="open"] {
+    animation: agy-overlay-in 120ms ease both !important;
+    transform: translate3d(-50%, -50%, 0) !important;
+  }
+
+  [data-slot="dialog-content"][data-state="closed"] {
+    animation: agy-overlay-out 100ms ease both !important;
+    transform: translate3d(-50%, -50%, 0) !important;
   }
 }

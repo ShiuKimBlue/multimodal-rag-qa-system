@@ -1,4 +1,5 @@
 import { KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   FileText,
@@ -174,109 +175,161 @@ export function ChatInput({
   return (
     <div className="bg-background/85 backdrop-blur-xl border-t border-border px-3 sm:px-5 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex-shrink-0">
       <div className="max-w-4xl mx-auto space-y-2">
-        {pdfProgress.active && (
-          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-blue-500/25">
-            <div className="flex items-center justify-between gap-2 mb-1 text-xs">
-              <div className="flex items-center gap-2 font-medium text-blue-700 dark:text-blue-300 truncate">
-                <Loader2 className="w-3.5 h-3.5 animate-spin flex-shrink-0" />
-                <span className="truncate">正在入库: {pdfProgress.filename}</span>
-              </div>
-              <span className="font-mono text-muted-foreground">{pdfProgress.progress}%</span>
-            </div>
-            <Progress value={pdfProgress.progress} className="h-1.5 mb-1" />
-            <p className="text-[11px] text-muted-foreground truncate">{pdfProgress.message}</p>
-          </div>
-        )}
-
-        {isRecording && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-700 dark:text-red-300">
-            <div className="flex items-center gap-2">
-              <Radio className="w-4 h-4 animate-pulse text-red-500" />
-              <span>正在录音（{recordSeconds}s）· 说完点击右侧停止即可送入 Qwen3-ASR 识别</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void toggleRecording()}
-              className="px-2.5 py-1 rounded-md bg-red-600 text-white font-medium hover:bg-red-700 active:scale-95"
+        <AnimatePresence initial={false}>
+          {pdfProgress.active && (
+            <motion.div
+              key="pdf-progress"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
             >
-              完成录音
-            </button>
-          </div>
-        )}
-
-        {isTranscribingAudio && (
-          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-purple-500/10 border border-purple-500/25 text-xs text-purple-700 dark:text-purple-300">
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span>正在通过 Qwen3-ASR 识别普通话 / 粤语语音...</span>
-          </div>
-        )}
-
-        {showVisionHint && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-300">
-            <div className="flex items-center gap-2 min-w-0">
-              <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
-              <span className="truncate">
-                当前模型 <code className="font-mono">{activeModel}</code> 仅支持纯文本，识图请切换视觉模型。
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="underline font-medium flex-shrink-0 hover:opacity-80"
-            >
-              去切换
-            </button>
-          </div>
-        )}
-
-        {pendingImages.length > 0 && (
-          <div className="flex gap-2 flex-wrap">
-            {pendingImages.map((img) => (
-              <div key={img.id} className="relative group">
-                <img
-                  src={img.dataUrl}
-                  alt={img.name}
-                  className="w-14 h-14 sm:w-16 sm:h-16 object-cover rounded-xl border border-border shadow-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => onRemoveImage(img.id)}
-                  aria-label="移除图片"
-                  className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center shadow-sm"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {pendingAudios.length > 0 && (
-          <div className="flex gap-2 flex-wrap">
-            {pendingAudios.map((audio) => (
-              <div
-                key={audio.id}
-                className="relative flex items-center gap-2 pl-2.5 pr-7 py-1.5 rounded-xl border border-border bg-card text-xs max-w-xs"
-              >
-                <Mic className="w-3.5 h-3.5 text-purple-500 flex-shrink-0" />
-                <div className="min-w-0">
-                  <div className="font-medium truncate">{audio.filename}</div>
-                  <div className="text-[11px] text-muted-foreground truncate">
-                    {audio.transcription}
+              <div className="p-2.5 rounded-xl bg-blue-500/10 border border-blue-500/25">
+                <div className="flex items-center justify-between gap-2 mb-1 text-xs">
+                  <div className="flex items-center gap-2 font-medium text-blue-700 dark:text-blue-300 truncate">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin flex-shrink-0" />
+                    <span className="truncate">正在入库: {pdfProgress.filename}</span>
                   </div>
+                  <span className="font-mono text-muted-foreground">{pdfProgress.progress}%</span>
+                </div>
+                <Progress value={pdfProgress.progress} className="h-1.5 mb-1" />
+                <p className="text-[11px] text-muted-foreground truncate">{pdfProgress.message}</p>
+              </div>
+            </motion.div>
+          )}
+
+          {isRecording && (
+            <motion.div
+              key="recording-bar"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-700 dark:text-red-300">
+                <div className="flex items-center gap-2">
+                  <Radio className="w-4 h-4 animate-pulse text-red-500" />
+                  <span>正在录音（{recordSeconds}s）· 说完点击右侧停止即可送入 Qwen3-ASR 识别</span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => onRemoveAudio(audio.id)}
-                  aria-label="移除音频"
-                  className="absolute top-1.5 right-1.5 text-muted-foreground hover:text-destructive"
+                  onClick={() => void toggleRecording()}
+                  className="px-2.5 py-1 rounded-md bg-red-600 text-white font-medium hover:bg-red-700 active:scale-95 transition-transform"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  完成录音
                 </button>
               </div>
-            ))}
-          </div>
-        )}
+            </motion.div>
+          )}
+
+          {isTranscribingAudio && (
+            <motion.div
+              key="transcribing-bar"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-purple-500/10 border border-purple-500/25 text-xs text-purple-700 dark:text-purple-300">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>正在通过 Qwen3-ASR 识别普通话 / 粤语语音...</span>
+              </div>
+            </motion.div>
+          )}
+
+          {showVisionHint && (
+            <motion.div
+              key="vision-hint"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-300">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span className="truncate">
+                    当前模型 <code className="font-mono">{activeModel}</code> 仅支持纯文本，识图请切换视觉模型。
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="underline font-medium flex-shrink-0 hover:opacity-80"
+                >
+                  去切换
+                </button>
+              </div>
+            </motion.div>
+          )}
+
+          {pendingImages.length > 0 && (
+            <motion.div
+              key="pending-images"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 4 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="flex gap-2 flex-wrap"
+            >
+              {pendingImages.map((img) => (
+                <div key={img.id} className="relative group">
+                  <img
+                    src={img.dataUrl}
+                    alt={img.name}
+                    className="w-14 h-14 sm:w-16 sm:h-16 object-cover rounded-xl border border-border shadow-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onRemoveImage(img.id)}
+                    aria-label="移除图片"
+                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center shadow-sm active:scale-90 transition-transform"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </motion.div>
+          )}
+
+          {pendingAudios.length > 0 && (
+            <motion.div
+              key="pending-audios"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 4 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="flex gap-2 flex-wrap"
+            >
+              {pendingAudios.map((audio) => (
+                <div
+                  key={audio.id}
+                  className="relative flex items-center gap-2 pl-2.5 pr-7 py-1.5 rounded-xl border border-border bg-card text-xs max-w-xs"
+                >
+                  <Mic className="w-3.5 h-3.5 text-purple-500 flex-shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-medium truncate">{audio.filename}</div>
+                    <div className="text-[11px] text-muted-foreground truncate">
+                      {audio.transcription}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveAudio(audio.id)}
+                    aria-label="移除音频"
+                    className="absolute top-1.5 right-1.5 text-muted-foreground hover:text-destructive transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <div className="flex items-center justify-between text-[11px] text-muted-foreground px-0.5">
           <div className="flex items-center gap-1.5">

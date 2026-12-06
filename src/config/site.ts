@@ -7,7 +7,7 @@ export const GITHUB_REPO_URL =
 
 export const APP_META = {
   title: '多模态RAG智能问答系统',
-  subtitle: 'LangChain 1.x · PyMuPDF / MinerU v4 · Qwen3-ASR',
+  subtitle: 'LangChain 1.5 · PyMuPDF / MinerU v4 · Qwen3-ASR',
   shortBadge: 'RAG',
   defaultKbId: 'elevator_demo',
 } as const;

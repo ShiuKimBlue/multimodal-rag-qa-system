@@ -1,4 +1,5 @@
 import { ReactNode, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import { Bot, Check, Copy, FileSearch, Mic, User } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -114,7 +115,12 @@ export function MessageBubble({
   };
 
   return (
-    <div className={cn('flex gap-2.5 sm:gap-3 mb-4', isUser && 'flex-row-reverse')}>
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+      className={cn('flex gap-2.5 sm:gap-3 mb-4', isUser && 'flex-row-reverse')}
+    >
       <Avatar className="w-8 h-8 flex-shrink-0 mt-0.5">
         <AvatarFallback
           className={cn(
@@ -335,6 +341,6 @@ export function MessageBubble({
           </div>
         )}
       </div>
-    </div>
+    </motion.div>
   );
 }

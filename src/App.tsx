@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { MotionConfig } from 'framer-motion';
 import { BookOpen, FileText, Image as ImageIcon, Mic, Sparkles } from 'lucide-react';
 import { apiClient } from './api/client';
 import { ChatInput } from './components/ChatInput';
@@ -497,9 +498,14 @@ export default function App() {
   };
 
   const messages = activeConversation?.messages || [];
+  const langchainTag =
+    health?.langchain_version && health.langchain_version !== 'unknown'
+      ? `LangChain v${health.langchain_version}`
+      : 'LangChain 1.5';
 
   return (
-    <div className="h-[100dvh] bg-background text-foreground flex flex-col relative overflow-hidden">
+    <MotionConfig reducedMotion="user">
+      <div className="h-[100dvh] bg-background text-foreground flex flex-col relative overflow-hidden">
       <ParticleBackground />
 
       <Navbar
@@ -550,8 +556,8 @@ export default function App() {
                     <h2 className="text-xl sm:text-3xl font-semibold tracking-tight">
                       {APP_META.title}
                     </h2>
-                    <p className="text-xs sm:text-sm text-muted-foreground max-w-xl mx-auto leading-relaxed">
-                      持久化混合 RAG · PyMuPDF / MinerU v4 · Qwen3-ASR 普粤转写 · 精确页码溯源
+                    <p className="text-xs sm:text-sm text-muted-foreground max-w-2xl mx-auto leading-relaxed">
+                      {langchainTag} · 持久化混合 RAG · PyMuPDF / MinerU v4 · Qwen3-ASR · 精确页码溯源
                     </p>
                   </div>
 
@@ -706,7 +712,11 @@ export default function App() {
         onSave={handleSaveSettings}
       />
 
-      <HelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
+      <HelpDialog
+        open={helpOpen}
+        onOpenChange={setHelpOpen}
+        langchainVersion={health?.langchain_version}
+      />
 
       <Dialog open={Boolean(previewImage)} onOpenChange={(open) => !open && setPreviewImage(null)}>
         <DialogContent className="w-[95vw] max-w-3xl p-3 sm:p-5">
@@ -726,6 +736,7 @@ export default function App() {
       </Dialog>
 
       <ToastNotice toast={toast} onClose={() => setToast(null)} />
-    </div>
+      </div>
+    </MotionConfig>
   );
 }

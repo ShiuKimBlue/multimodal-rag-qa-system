@@ -1,7 +1,7 @@
 import {
   BookOpen,
   ChevronLeft,
-  ChevronRight,
+  Cpu,
   HelpCircle,
   MessageSquare,
   Plus,
@@ -80,15 +80,17 @@ function SidebarBody({
             onClick={onOpenSettings}
             className="w-full justify-start h-9 px-2 text-sm active:scale-[0.98] transition-transform"
           >
-            <Settings className="w-4 h-4 text-indigo-500 mr-2.5" />
+            <Cpu className="w-4 h-4 text-indigo-500 mr-2.5 flex-shrink-0" />
             <span className="flex-1 text-left">模型与 OCR/ASR</span>
           </Button>
         </div>
       )}
 
-      <Separator className="mx-3 w-auto" />
+      <div className={isCollapsed ? 'px-2' : 'px-3'}>
+        <Separator className="bg-border/60" />
+      </div>
 
-      <div className="flex-1 min-h-0 flex flex-col p-3">
+      <div className="flex-1 min-h-0 flex flex-col p-3 overflow-hidden">
         {!isCollapsed && (
           <div className="flex items-center justify-between px-2 pb-2">
             <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
@@ -100,36 +102,36 @@ function SidebarBody({
           </div>
         )}
 
-        <ScrollArea className="flex-1">
-          <div className="space-y-1 pr-1">
+        <ScrollArea className="flex-1 w-full min-w-0">
+          <div className="space-y-1 w-full min-w-0">
             {conversations.map((conv) => {
               const isActive = conv.id === activeConversationId;
               return (
                 <div
                   key={conv.id}
                   className={cn(
-                    'group relative flex items-center rounded-lg transition-colors',
+                    'group w-full max-w-full min-w-0 overflow-hidden flex items-center rounded-lg transition-colors duration-150',
                     isActive
                       ? 'bg-blue-500/10 text-foreground border border-blue-500/25'
-                      : 'hover:bg-accent text-muted-foreground hover:text-foreground'
+                      : 'border border-transparent hover:bg-accent text-muted-foreground hover:text-foreground'
                   )}
                 >
                   <button
                     type="button"
                     onClick={() => onSelectConversation(conv.id)}
                     className={cn(
-                      'flex-1 min-w-0 flex items-center text-left p-2.5',
+                      'flex-1 min-w-0 flex items-center text-left p-2.5 overflow-hidden',
                       isCollapsed && 'justify-center px-0'
                     )}
                     title={conv.title}
                   >
                     <MessageSquare className="w-4 h-4 flex-shrink-0 text-blue-500/80" />
                     {!isCollapsed && (
-                      <div className="ml-2.5 min-w-0 flex-1 pr-6">
+                      <div className="ml-2.5 min-w-0 flex-1 overflow-hidden">
                         <div className="text-xs font-medium truncate text-foreground">
                           {conv.title}
                         </div>
-                        <div className="text-[11px] text-muted-foreground mt-0.5">
+                        <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
                           {conv.messages.length} 条消息
                         </div>
                       </div>
@@ -144,7 +146,11 @@ function SidebarBody({
                         onDeleteConversation(conv.id);
                       }}
                       aria-label="删除对话"
-                      className="absolute right-1.5 p-1.5 rounded-md opacity-70 md:opacity-0 md:group-hover:opacity-100 hover:bg-destructive/15 hover:text-destructive transition-opacity"
+                      title="删除对话"
+                      className={cn(
+                        'flex-shrink-0 mr-1.5 p-1.5 rounded-md hover:bg-destructive/15 hover:text-destructive transition-all active:scale-95 focus:opacity-100',
+                        isActive ? 'opacity-65 md:group-hover:opacity-100' : 'opacity-75 md:opacity-0 md:group-hover:opacity-100'
+                      )}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -186,7 +192,7 @@ export function Sidebar(props: SidebarProps) {
       {/* 桌面与平板横屏可折叠侧边栏 */}
       <aside
         className={cn(
-          'hidden md:flex flex-col h-full bg-card/65 backdrop-blur-xl border-r border-border relative z-30 transition-all duration-200 flex-shrink-0',
+          'hidden md:flex flex-col h-full bg-card/65 backdrop-blur-xl border-r border-border relative z-40 [transition:width_280ms_cubic-bezier(0.32,0.72,0,1)] flex-shrink-0',
           isCollapsed ? 'w-16' : 'w-72'
         )}
       >
@@ -197,10 +203,17 @@ export function Sidebar(props: SidebarProps) {
           aria-label={isCollapsed ? '展开侧边栏' : '收起侧边栏'}
           className="absolute -right-3 top-5 z-40 w-6 h-6 rounded-full bg-background shadow-md border-border active:scale-95 transition-transform"
         >
-          {isCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+          <ChevronLeft
+            className={cn(
+              'w-3.5 h-3.5 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
+              isCollapsed && 'rotate-180'
+            )}
+          />
         </Button>
 
-        <SidebarBody isCollapsed={isCollapsed} {...bodyProps} />
+        <div className="flex-1 min-h-0 w-full overflow-hidden">
+          <SidebarBody isCollapsed={isCollapsed} {...bodyProps} />
+        </div>
       </aside>
 
       {/* 手机竖屏抽屉式侧边栏 */}

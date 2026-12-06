@@ -21,6 +21,10 @@ export function Navbar({
   onOpenMobileMenu,
 }: NavbarProps) {
   const { theme, setTheme } = useTheme();
+  const langchainLabel =
+    health?.langchain_version && health.langchain_version !== 'unknown'
+      ? `LangChain v${health.langchain_version}`
+      : 'LangChain 1.5';
 
   const statusLabel = healthLoading
     ? '唤醒中'
@@ -64,7 +68,7 @@ export function Navbar({
             {APP_META.title}
           </h1>
           <p className="hidden sm:block text-[11px] text-muted-foreground truncate">
-            {APP_META.subtitle}
+            {langchainLabel} · PyMuPDF / MinerU v4 · Qwen3-ASR
           </p>
         </div>
       </div>
@@ -78,7 +82,7 @@ export function Navbar({
           disabled={healthLoading}
           title={
             health
-              ? `存储: ${health.vector_backend} · LangChain ${health.langchain_version}（点击刷新）`
+              ? `存储: ${health.vector_backend} · LangChain v${health.langchain_version}（点击刷新）`
               : '点击重新唤醒或检测后端'
           }
           className={cn(

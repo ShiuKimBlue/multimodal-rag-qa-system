@@ -41,10 +41,19 @@ export function ToastNotice({ toast, onClose }: ToastNoticeProps) {
       {toast && (
         <motion.div
           key={toast.id}
-          initial={{ opacity: 0, y: -24, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -20, scale: 0.96 }}
-          transition={{ duration: 0.2 }}
+          initial={{ opacity: 0, y: -18, scale: 0.96 }}
+          animate={{
+            opacity: 1,
+            y: 0,
+            scale: 1,
+            transition: { type: 'spring', bounce: 0, duration: 0.34 },
+          }}
+          exit={{
+            opacity: 0,
+            y: -14,
+            scale: 0.96,
+            transition: { duration: 0.16, ease: [0.4, 0, 1, 1] },
+          }}
           className="fixed top-16 right-4 left-4 sm:left-auto sm:w-96 z-[100]"
         >
           <div

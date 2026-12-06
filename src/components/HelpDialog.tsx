@@ -3,16 +3,22 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 interface HelpDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  langchainVersion?: string;
 }
 
-export function HelpDialog({ open, onOpenChange }: HelpDialogProps) {
+export function HelpDialog({ open, onOpenChange, langchainVersion }: HelpDialogProps) {
+  const lcVersionText =
+    langchainVersion && langchainVersion !== 'unknown'
+      ? `LangChain v${langchainVersion}`
+      : 'LangChain 1.5 (1.x)';
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[95vw] max-w-md p-5">
         <DialogHeader>
           <DialogTitle>使用指南</DialogTitle>
           <DialogDescription>
-            多模态RAG智能问答系统 — 快速操作与部署说明
+            基于 {lcVersionText} 的多模态 RAG 智能问答与溯源工作台
           </DialogDescription>
         </DialogHeader>
 

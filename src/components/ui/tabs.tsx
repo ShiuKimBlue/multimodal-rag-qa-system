@@ -103,7 +103,7 @@ export function TabsContent({
   const ctx = React.useContext(TabsContext);
   if (ctx?.value !== value) return null;
   return (
-    <div role="tabpanel" className={cn('outline-none', className)} {...props}>
+    <div role="tabpanel" className={cn('outline-none agy-tab-panel', className)} {...props}>
       {children}
     </div>
   );
