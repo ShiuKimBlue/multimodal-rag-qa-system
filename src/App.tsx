@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
-import { BookOpen, ChevronDown, FileText, Image as ImageIcon, Layers, Mic, Sparkles } from 'lucide-react';
+import { BookOpen, FileText, Image as ImageIcon, Layers, Mic } from 'lucide-react';
 import { apiClient } from './api/client';
 import { ChatInput } from './components/ChatInput';
 import { HelpDialog } from './components/HelpDialog';
@@ -774,9 +774,20 @@ export default function App() {
                 <div className="py-3 sm:py-6 space-y-6">
                   {/* 紧凑视觉焦点 Hero，保证手机首屏即可看见一键演示 */}
                   <div className="text-center space-y-2.5">
-                    <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white mx-auto flex items-center justify-center shadow-lg">
+                    <button
+                      type="button"
+                      onClick={() => setDemoExpanded((prev) => !prev)}
+                      aria-expanded={demoExpanded}
+                      aria-label="演示体验：展开或收起预置业务演示库"
+                      title="演示体验 · 点击问题立即触发 RAG 检索与溯源"
+                      className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white mx-auto flex items-center justify-center shadow-lg cursor-pointer transition-all hover:scale-105 hover:shadow-xl active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+                        demoExpanded
+                          ? 'ring-2 ring-blue-500/45 ring-offset-2 ring-offset-background'
+                          : ''
+                      }`}
+                    >
                       <Layers className="w-6 h-6 sm:w-7 sm:h-7" />
-                    </div>
+                    </button>
                     <h2 className="text-xl sm:text-3xl font-semibold tracking-tight">
                       {APP_META.title}
                     </h2>
@@ -832,83 +843,60 @@ export default function App() {
                     ))}
                   </div>
 
-                  {/* 可折叠演示体验区（Hero 页默认收起，保持页面整洁） */}
-                  <div className="space-y-3">
-                    <div className="flex justify-center">
-                      <button
-                        type="button"
-                        onClick={() => setDemoExpanded((prev) => !prev)}
-                        aria-expanded={demoExpanded}
-                        title="点击问题立即触发 RAG 检索与溯源"
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-border bg-card/85 hover:bg-accent/70 hover:border-blue-500/40 text-xs sm:text-sm font-medium text-foreground shadow-sm transition-all active:scale-95"
+                  {/* 点击 Hero 中央图标后平滑展开预设业务演示库（默认收起保持整洁） */}
+                  <AnimatePresence initial={false}>
+                    {demoExpanded && (
+                      <motion.div
+                        key="demo-kb-groups"
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                        className="overflow-hidden !mt-0"
                       >
-                        <Sparkles className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
-                        <span>演示体验</span>
-                        <span className="text-[11px] text-muted-foreground">
-                          ({DEMO_KB_GROUPS.length} 个业务库)
-                        </span>
-                        <ChevronDown
-                          className={`w-4 h-4 text-muted-foreground transition-transform duration-200 ${
-                            demoExpanded ? 'rotate-180' : ''
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    <AnimatePresence initial={false}>
-                      {demoExpanded && (
-                        <motion.div
-                          key="demo-kb-groups"
-                          initial={{ opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: 'auto' }}
-                          exit={{ opacity: 0, height: 0 }}
-                          transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-                          className="overflow-hidden"
-                        >
-                          <div className="pt-2 space-y-5">
-                            {DEMO_KB_GROUPS.map((group) => {
-                              const liveKb = knowledgeBases.find((k) => k.id === group.kbId);
-                              return (
-                                <div key={group.kbId} className="space-y-2.5">
-                                  <div className="flex items-center justify-between gap-2 px-0.5">
-                                    <span className="text-xs font-medium text-muted-foreground">
-                                      {liveKb?.name || group.kbName}
-                                    </span>
-                                    <Badge variant="outline" className="text-[11px] flex-shrink-0">
-                                      {group.badgeLabel}
-                                      {liveKb ? ` · ${liveKb.doc_count}文档` : ''}
-                                    </Badge>
-                                  </div>
-                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                                    {group.prompts.map((item) => (
-                                      <button
-                                        key={`${group.kbId}_${item.title}`}
-                                        type="button"
-                                        onClick={() => void sendMessage(item.question, group.kbId)}
-                                        className="p-3.5 rounded-2xl border border-border bg-card/85 hover:bg-accent/70 hover:border-blue-500/40 text-left transition-all active:scale-[0.98] shadow-sm"
-                                      >
-                                        <div className="flex items-center justify-between gap-2 mb-1.5">
-                                          <span className="text-xs font-semibold text-foreground">
-                                            {item.title}
-                                          </span>
-                                          <Badge variant="secondary" className="text-[10px]">
-                                            {item.tag}
-                                          </Badge>
-                                        </div>
-                                        <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed">
-                                          {item.question}
-                                        </p>
-                                      </button>
-                                    ))}
-                                  </div>
+                        <div className="pt-6 space-y-5">
+                          {DEMO_KB_GROUPS.map((group) => {
+                            const liveKb = knowledgeBases.find((k) => k.id === group.kbId);
+                            return (
+                              <div key={group.kbId} className="space-y-2.5">
+                                <div className="flex items-center justify-between gap-2 px-0.5">
+                                  <span className="text-xs font-medium text-muted-foreground">
+                                    {liveKb?.name || group.kbName}
+                                  </span>
+                                  <Badge variant="outline" className="text-[11px] flex-shrink-0">
+                                    {group.badgeLabel}
+                                    {liveKb ? ` · ${liveKb.doc_count}文档` : ''}
+                                  </Badge>
                                 </div>
-                              );
-                            })}
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                  {group.prompts.map((item) => (
+                                    <button
+                                      key={`${group.kbId}_${item.title}`}
+                                      type="button"
+                                      onClick={() => void sendMessage(item.question, group.kbId)}
+                                      className="p-3.5 rounded-2xl border border-border bg-card/85 hover:bg-accent/70 hover:border-blue-500/40 text-left transition-all active:scale-[0.98] shadow-sm"
+                                    >
+                                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                                        <span className="text-xs font-semibold text-foreground">
+                                          {item.title}
+                                        </span>
+                                        <Badge variant="secondary" className="text-[10px]">
+                                          {item.tag}
+                                        </Badge>
+                                      </div>
+                                      <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed">
+                                        {item.question}
+                                      </p>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               ) : (
                 messages.map((msg, idx) => {

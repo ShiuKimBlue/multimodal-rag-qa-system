@@ -25,15 +25,13 @@ export function TopBar({
       <div className="flex items-center gap-2 flex-1 min-w-0">
         <Database className="w-4 h-4 text-blue-500 flex-shrink-0" />
         <Select value={selectedKbId} onValueChange={onSelectKb}>
-          <SelectTrigger className="w-full max-w-[230px] sm:w-[240px] text-xs sm:text-sm bg-card">
+          <SelectTrigger className="flex-1 min-w-0 max-w-[300px] sm:flex-none sm:w-[300px] text-xs sm:text-sm bg-card">
             <SelectValue placeholder="选择知识库" />
           </SelectTrigger>
           <SelectContent>
             {knowledgeBases.map((kb) => (
               <SelectItem key={kb.id} value={kb.id}>
-                <span className="truncate">
-                  {kb.name} ({kb.doc_count}文档)
-                </span>
+                {kb.name} ({kb.doc_count}文档)
               </SelectItem>
             ))}
           </SelectContent>
