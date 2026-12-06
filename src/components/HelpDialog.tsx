@@ -34,7 +34,7 @@ export function HelpDialog({ open, onOpenChange, langchainVersion }: HelpDialogP
           <div>
             <h4 className="font-medium mb-1.5">2. 多模态输入（图片 &amp; 普粤混合音频）</h4>
             <ul className="text-muted-foreground space-y-1 leading-relaxed">
-              <li>• 图片：支持 PNG / JPG / WebP（手机扫码可直接拍照上传；需使用视觉模型如 deepseek-flash / LongCat-2.5 / gpt-4o）。</li>
+              <li>• 图片：支持 PNG / JPG / WebP（手机扫码可直接拍照上传；需使用视觉模型如 deepseek-flash / LongCat-2.5 或自定义视觉模型）。</li>
               <li>• 音频：支持 MP3 / WAV / M4A / OGG / FLAC / WebM，后端通过 <strong>Qwen3-ASR</strong> 转写普通话与粤语。</li>
             </ul>
           </div>

@@ -26,9 +26,12 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave }: Setting
     }
   }, [open, settings]);
 
-  const activePreset = PROVIDER_PRESETS.find(
-    (p) => draft.llmBaseUrl.replace(/\/+$/, '') === p.baseUrl
+  const normalizedUrl = draft.llmBaseUrl.trim().replace(/\/+$/, '');
+  const matchedSpecificPreset = PROVIDER_PRESETS.find(
+    (p) => p.id !== 'openai' && normalizedUrl === p.baseUrl
   );
+  const activePreset =
+    matchedSpecificPreset || PROVIDER_PRESETS.find((p) => p.id === 'openai');
 
   const applyPreset = (presetId: string) => {
     const preset = PROVIDER_PRESETS.find((p) => p.id === presetId);
@@ -36,7 +39,7 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave }: Setting
     setDraft((prev) => ({
       ...prev,
       llmBaseUrl: preset.baseUrl,
-      llmModel: preset.models[0],
+      llmModel: preset.models[0] ?? prev.llmModel,
     }));
   };
 
@@ -51,7 +54,7 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave }: Setting
         <DialogHeader>
           <DialogTitle>模型与多模态 API 设置</DialogTitle>
           <DialogDescription>
-            支持 DeepSeek、美团 LongCat 及 OpenAI 兼容中转站；留空则使用后端演示配额。
+            支持 DeepSeek、美团 LongCat 及 OpenAI 兼容模式（任意中转站）；留空则使用后端演示配额。
           </DialogDescription>
         </DialogHeader>
 
@@ -74,7 +77,10 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave }: Setting
               <Label className="text-xs">快速选择服务商预设</Label>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {PROVIDER_PRESETS.map((preset) => {
-                  const selected = draft.llmBaseUrl.replace(/\/+$/, '') === preset.baseUrl;
+                  const selected =
+                    preset.id === 'openai'
+                      ? !matchedSpecificPreset
+                      : normalizedUrl === preset.baseUrl;
                   return (
                     <button
                       key={preset.id}
@@ -89,7 +95,7 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave }: Setting
                     >
                       <div className="text-xs font-medium">{preset.label}</div>
                       <div className="text-[10px] text-muted-foreground truncate mt-0.5">
-                        {preset.models.join(' / ')}
+                        {preset.models.length > 0 ? preset.models.join(' / ') : '自定义'}
                       </div>
                     </button>
                   );
@@ -114,10 +120,10 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave }: Setting
                 id="llm-model"
                 value={draft.llmModel}
                 onChange={(e) => setDraft({ ...draft, llmModel: e.target.value })}
-                placeholder="deepseek-flash / LongCat-2.5 / gpt-4o"
+                placeholder="deepseek-flash / LongCat-2.5 / 自定义模型 ID"
                 className="text-base sm:text-xs font-mono"
               />
-              {activePreset && (
+              {activePreset && activePreset.models.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {activePreset.models.map((m) => (
                     <button

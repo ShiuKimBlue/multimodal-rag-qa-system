@@ -29,10 +29,10 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: 'openai',
-    label: 'OpenAI / 通用中转站',
+    label: 'OpenAI 兼容模式',
     baseUrl: 'https://api.openai.com/v1',
-    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4.1'],
-    description: '支持任意 OpenAI Compatible 中转站网关地址与自定义模型 ID',
+    models: [],
+    description: '支持任意 OpenAI 兼容网关与聚合中转站，地址与模型全自定义',
   },
 ];
 

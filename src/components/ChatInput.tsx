@@ -86,9 +86,18 @@ export function ChatInput({
   pendingAudios,
   onRemoveAudio,
 }: ChatInputProps) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+    el.style.overflowY = el.scrollHeight > 144 ? 'auto' : 'hidden';
+  }, [value]);
 
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -390,18 +399,20 @@ export function ChatInput({
           <span className="hidden sm:inline flex-shrink-0">Enter 发送 · Shift+Enter 换行</span>
         </div>
 
-        <div className="flex items-end gap-2">
-          <div className="flex-1 relative">
-            <Textarea
-              value={value}
-              onChange={(e) => onChange(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="输入问题检索当前知识库，或上传图片 / 语音提问..."
-              className="min-h-[48px] max-h-32 resize-none pr-[7.5rem] sm:pr-[8.5rem] rounded-xl bg-card text-base sm:text-sm"
-              disabled={isStreaming}
-            />
+        <div className="rounded-2xl border border-border bg-card shadow-sm transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-ring/30 focus-within:ring-[3px]">
+          <Textarea
+            ref={textareaRef}
+            rows={1}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="输入问题检索当前知识库，或上传图片 / 语音提问..."
+            className="min-h-[42px] max-h-36 resize-none border-0 bg-transparent dark:bg-transparent shadow-none focus-visible:ring-0 focus-visible:border-transparent px-3.5 pt-3 pb-1.5 text-base sm:text-sm leading-relaxed"
+            disabled={isStreaming}
+          />
 
-            <div className="absolute right-1.5 bottom-1.5 flex items-center gap-0.5">
+          <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-1">
+            <div className="flex items-center gap-0.5">
               <Button
                 type="button"
                 variant="ghost"
@@ -409,7 +420,7 @@ export function ChatInput({
                 onClick={() => pdfInputRef.current?.click()}
                 disabled={isStreaming || pdfProgress.active}
                 title="上传 PDF 到当前知识库"
-                className="w-8 h-8 active:scale-95 transition-transform"
+                className="w-8 h-8 rounded-lg text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
               >
                 <Paperclip className="w-4 h-4" />
               </Button>
@@ -420,7 +431,7 @@ export function ChatInput({
                 onClick={() => imageInputRef.current?.click()}
                 disabled={isStreaming}
                 title="上传图片（手机支持直接拍照）"
-                className="w-8 h-8 active:scale-95 transition-transform"
+                className="w-8 h-8 rounded-lg text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
               >
                 <ImageIcon className="w-4 h-4" />
               </Button>
@@ -431,7 +442,7 @@ export function ChatInput({
                 onClick={() => audioInputRef.current?.click()}
                 disabled={isStreaming || isTranscribingAudio || isRecording}
                 title="上传音频文件 (Qwen3-ASR)"
-                className="w-8 h-8 active:scale-95 transition-transform"
+                className="w-8 h-8 rounded-lg text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
               >
                 <Mic className="w-4 h-4" />
               </Button>
@@ -443,35 +454,42 @@ export function ChatInput({
                   onClick={() => void toggleRecording()}
                   disabled={isStreaming || isTranscribingAudio}
                   title={isRecording ? '停止录音' : '实时麦克风录音转写'}
-                  className="w-8 h-8 active:scale-95 transition-transform"
+                  className={cn(
+                    'w-8 h-8 rounded-lg active:scale-95 transition-transform',
+                    !isRecording && 'text-muted-foreground hover:text-foreground'
+                  )}
                 >
                   <Radio className={cn('w-4 h-4', isRecording && 'animate-pulse')} />
                 </Button>
               )}
             </div>
-          </div>
 
-          {isStreaming ? (
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={onStop}
-              aria-label="停止生成"
-              className="h-12 w-12 p-0 rounded-xl flex-shrink-0 active:scale-95 transition-transform"
-            >
-              <Square className="w-4 h-4" />
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              onClick={onSend}
-              disabled={!canSend}
-              aria-label="发送消息"
-              className="h-12 w-12 p-0 rounded-xl bg-blue-600 hover:bg-blue-700 text-white flex-shrink-0 active:scale-95 transition-transform"
-            >
-              <Send className="w-4 h-4" />
-            </Button>
-          )}
+            {isStreaming ? (
+              <Button
+                type="button"
+                variant="destructive"
+                size="icon"
+                onClick={onStop}
+                aria-label="停止生成"
+                title="停止生成"
+                className="h-9 w-9 rounded-lg flex-shrink-0 active:scale-95 transition-transform"
+              >
+                <Square className="w-4 h-4" />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="icon"
+                onClick={onSend}
+                disabled={!canSend}
+                aria-label="发送消息"
+                title="发送消息 (Enter)"
+                className="h-9 w-9 rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex-shrink-0 active:scale-95 transition-transform"
+              >
+                <Send className="w-4 h-4" />
+              </Button>
+            )}
+          </div>
         </div>
       </div>
 
