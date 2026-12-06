@@ -2,13 +2,16 @@
 
 <h1>Multimodal RAG QA System<br />多模态RAG智能问答系统</h1>
 
-*Upload PDFs, images, and meeting audio. Every answer links straight back to its source page.*  
-*结合文档知识库、视觉图像与会议语音进行问答，回答自带页码角标与原文溯源。*
+*A compact full-stack system connecting enterprise documents, visual QA, and diarized meeting audio with traceable page citations.*  
+*面向企业文档、视觉图像与会议语音的轻量多模态问答系统，让每次回答都有页码可查。*
 
 ![Multimodal RAG QA System](./demo.png)
 
-If this project saved you an evening of boilerplate, leave a ⭐, then open the **[Live Demo](https://multimodal-rag-qa-system.vercel.app/)**.  
-如果这个项目帮你省了一晚上的开发时间，下滑前顺手点个 ⭐，再打开 **[在线体验](https://multimodal-rag-qa-system.vercel.app/)** 实测一下叭。
+*Upload PDFs, images, and meeting audio. Every answer links straight back to its source page.*  
+*结合文档知识库、视觉图像与会议语音进行问答，回答自带页码角标与原文溯源。*
+
+If this project saved you time writing boilerplate, leave a ⭐, then open the **[Live Demo](https://multimodal-rag-qa-system.vercel.app/)**.  
+如果这个项目帮你省了糊代码的时间，下滑前顺手点个 ⭐，再打开 **[在线体验](https://multimodal-rag-qa-system.vercel.app/)** 实测一下叭。
 
 </div>
 
@@ -29,8 +32,8 @@ If this project saved you an evening of boilerplate, leave a ⭐, then open the 
   支持图片与语音混合提问。常规语音通过 **Qwen3-ASR** 识别普通话与粤语；勾选「分离说话人」后走百炼 **Fun-ASR** 按发言人分段，支持现场修改参会人姓名、一键生成结构化会议纪要，并自动对照知识库条款标注 `[n]` 引用出处。
 
 - **Custom Models & Local Key Isolation · 模型自由切换与密钥隔离**  
-  Built-in presets for **DeepSeek**, **Meituan LongCat**, and **OpenAI-compatible** gateways. User API keys stay in browser `localStorage` and pass through request headers in memory only, never saved to server disk or logs.  
-  内置 **DeepSeek**、**美团 LongCat** 与 **OpenAI 兼容模式**，支持填入自定义模型与中转网关。API Key 仅保存在浏览器 `localStorage` 中，只在单次请求内存中使用，不落盘、不进日志。
+  Built-in presets for **DeepSeek** and other **OpenAI-compatible** gateways. User API keys stay in browser `localStorage` and pass through request headers in memory only for security and privacy.  
+  内置 **DeepSeek** 等 **OpenAI 兼容模式**，支持填入自定义模型与中转网关。API Key 仅保存在浏览器 `localStorage` 中，只在单次请求内存中使用，安全、隐私。
 
 ---
 
@@ -174,9 +177,6 @@ npx tsc --noEmit && npm run build
 
 - **Backend**: [FastAPI](https://fastapi.tiangolo.com/) · [LangChain](https://python.langchain.com/) · [LangGraph](https://langchain-ai.github.io/langgraph/) · [PyMuPDF](https://pymupdf.readthedocs.io/) · [rank-bm25](https://github.com/dorianbrown/rank_bm25) + [jieba](https://github.com/fxsjy/jieba) · [Qdrant Client](https://qdrant.tech/) · [httpx](https://www.python-httpx.org/)
 - **Frontend**: [React](https://react.dev/) · [TypeScript](https://www.typescriptlang.org/) · [Vite](https://vitejs.dev/) · [Tailwind CSS](https://tailwindcss.com/) · [Radix UI](https://www.radix-ui.com/) · [Framer Motion](https://www.framer.com/motion/) · [react-markdown](https://github.com/remarkjs/react-markdown)
-
-A compact full-stack system connecting enterprise documents, visual QA, and diarized meeting audio with traceable page citations.  
-面向企业文档、视觉图像与会议语音的轻量多模态问答系统，让每次回答都有页码可查。
 
 ---
 
