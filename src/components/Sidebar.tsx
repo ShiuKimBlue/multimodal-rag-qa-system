@@ -21,6 +21,7 @@ interface SidebarProps {
   onMobileOpenChange: (open: boolean) => void;
   conversations: Conversation[];
   activeConversationId: string;
+  streamingConvIds?: string[];
   onSelectConversation: (id: string) => void;
   onNewConversation: () => void;
   onDeleteConversation: (id: string) => void;
@@ -33,6 +34,7 @@ function SidebarBody({
   isCollapsed,
   conversations,
   activeConversationId,
+  streamingConvIds = [],
   onSelectConversation,
   onNewConversation,
   onDeleteConversation,
@@ -114,6 +116,7 @@ function SidebarBody({
           <div className="space-y-1 w-full min-w-0">
             {conversations.map((conv) => {
               const isActive = conv.id === activeConversationId;
+              const isConvStreaming = streamingConvIds.includes(conv.id);
               return (
                 <div
                   key={conv.id}
@@ -133,14 +136,25 @@ function SidebarBody({
                     )}
                     title={conv.title}
                   >
-                    <MessageSquare className="w-4 h-4 flex-shrink-0 text-blue-500/80" />
+                    <div className="relative flex-shrink-0">
+                      <MessageSquare className="w-4 h-4 text-blue-500/80" />
+                      {isConvStreaming && isCollapsed && (
+                        <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-blue-500 animate-pulse ring-2 ring-background" />
+                      )}
+                    </div>
                     {!isCollapsed && (
                       <div className="ml-2.5 min-w-0 flex-1 overflow-hidden">
                         <div className="text-xs font-medium truncate text-foreground">
                           {conv.title}
                         </div>
-                        <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
-                          {conv.messages.length} 条消息
+                        <div className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-1.5 truncate">
+                          <span>{conv.messages.length} 条消息</span>
+                          {isConvStreaming && (
+                            <span className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-medium">
+                              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
+                              生成中
+                            </span>
+                          )}
                         </div>
                       </div>
                     )}

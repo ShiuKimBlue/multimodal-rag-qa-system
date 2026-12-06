@@ -82,7 +82,23 @@ function loadSavedConversations(): Conversation[] {
     const raw = localStorage.getItem(STORAGE_KEYS.conversations);
     if (!raw) return [createEmptyConversation()];
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed.map((conv: Conversation) => ({
+        ...conv,
+        messages: Array.isArray(conv.messages)
+          ? conv.messages.map((m) =>
+              m.isStreaming
+                ? {
+                    ...m,
+                    isStreaming: false,
+                    statusText: undefined,
+                    content: m.content || '生成已中断。',
+                  }
+                : m
+            )
+          : [],
+      }));
+    }
     return [createEmptyConversation()];
   } catch {
     return [createEmptyConversation()];
@@ -129,7 +145,7 @@ export default function App() {
   const [healthError, setHealthError] = useState(false);
 
   const [inputValue, setInputValue] = useState('');
-  const [isStreaming, setIsStreaming] = useState(false);
+  const [streamingConvIds, setStreamingConvIds] = useState<string[]>([]);
   const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
   const [pendingImages, setPendingImages] = useState<ImageAttachment[]>([]);
   const [pendingAudios, setPendingAudios] = useState<AudioAttachment[]>([]);
@@ -153,7 +169,20 @@ export default function App() {
   const [toast, setToast] = useState<ToastNoticeData | null>(null);
 
   const scrollAreaRef = useRef<HTMLDivElement>(null);
-  const chatAbortRef = useRef<AbortController | null>(null);
+  const chatAbortsRef = useRef<Map<string, AbortController>>(new Map());
+  const activeConvIdRef = useRef<string>(activeConvId);
+
+  useEffect(() => {
+    activeConvIdRef.current = activeConvId;
+  }, [activeConvId]);
+
+  useEffect(() => {
+    const aborts = chatAbortsRef.current;
+    return () => {
+      aborts.forEach((ctrl) => ctrl.abort());
+      aborts.clear();
+    };
+  }, []);
 
   const notify = useCallback(
     (type: ToastNoticeData['type'], title: string, description?: string) => {
@@ -246,30 +275,36 @@ export default function App() {
     return () => controller.abort();
   }, [checkHealth]);
 
+  const isActiveStreaming = streamingConvIds.includes(activeConversation.id);
+
   useEffect(() => {
     const el = scrollAreaRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [activeConversation?.messages, isStreaming]);
+  }, [activeConversation?.messages, isActiveStreaming]);
 
-  const updateActiveMessages = useCallback(
-    (updater: (prev: ChatMessage[]) => ChatMessage[], newTitle?: string) => {
+  const updateConversationMessages = useCallback(
+    (
+      targetConvId: string,
+      updater: (prev: ChatMessage[]) => ChatMessage[],
+      opts?: { newTitle?: string; kbId?: string }
+    ) => {
       setConversations((prev) =>
         prev.map((conv) => {
-          if (conv.id !== activeConvId) return conv;
+          if (conv.id !== targetConvId) return conv;
           const nextMsgs = updater(conv.messages);
           return {
             ...conv,
-            title: newTitle ?? conv.title,
-            kbId: selectedKbId,
+            title: opts?.newTitle ?? conv.title,
+            kbId: opts?.kbId ?? conv.kbId,
             messages: nextMsgs,
             updatedAt: new Date().toISOString(),
           };
         })
       );
     },
-    [activeConvId, selectedKbId]
+    []
   );
 
   const handleUploadImage = (file: File) => {
@@ -351,9 +386,18 @@ export default function App() {
 
   const sendMessage = async (overrideText?: string) => {
     const text = (overrideText ?? inputValue).trim();
-    if ((!text && pendingImages.length === 0 && pendingAudios.length === 0) || isStreaming) {
+    const targetConvId = activeConversation.id;
+    if (
+      (!text && pendingImages.length === 0 && pendingAudios.length === 0) ||
+      streamingConvIds.includes(targetConvId) ||
+      chatAbortsRef.current.has(targetConvId)
+    ) {
       return;
     }
+
+    const targetKbId = selectedKbId;
+    const targetModel = effectiveLlmModel;
+    const targetSettings: UserProviderSettings = { ...providerSettings, llmModel: targetModel };
 
     const imagesSnapshot = [...pendingImages];
     const audiosSnapshot = [...pendingAudios];
@@ -394,12 +438,15 @@ export default function App() {
     if (!overrideText) setInputValue('');
     setPendingImages([]);
     setPendingAudios([]);
-    setIsStreaming(true);
+    setStreamingConvIds((prev) => (prev.includes(targetConvId) ? prev : [...prev, targetConvId]));
 
-    updateActiveMessages((prev) => [...prev, userMsg, assistantPlaceholder], nextTitle);
+    updateConversationMessages(targetConvId, (prev) => [...prev, userMsg, assistantPlaceholder], {
+      newTitle: nextTitle,
+      kbId: targetKbId,
+    });
 
     const controller = new AbortController();
-    chatAbortRef.current = controller;
+    chatAbortsRef.current.set(targetConvId, controller);
 
     let accumulated = '';
 
@@ -413,27 +460,27 @@ export default function App() {
             transcription: a.transcription,
           })),
           history: historySnapshot,
-          kb_id: selectedKbId,
-          model: effectiveLlmModel,
-          thread_id: activeConversation.id,
+          kb_id: targetKbId,
+          model: targetModel,
+          thread_id: targetConvId,
           top_k: 5,
         },
-        { ...providerSettings, llmModel: effectiveLlmModel },
+        targetSettings,
         controller.signal
       )) {
         if (evt.type === 'status') {
-          updateActiveMessages((prev) =>
+          updateConversationMessages(targetConvId, (prev) =>
             prev.map((m) => (m.id === assistantId ? { ...m, statusText: evt.message } : m))
           );
         } else if (evt.type === 'retrieval_done') {
-          updateActiveMessages((prev) =>
+          updateConversationMessages(targetConvId, (prev) =>
             prev.map((m) =>
               m.id === assistantId ? { ...m, retrievedCount: evt.retrieved_count } : m
             )
           );
         } else if (evt.type === 'content_delta') {
           accumulated += evt.content;
-          updateActiveMessages((prev) =>
+          updateConversationMessages(targetConvId, (prev) =>
             prev.map((m) =>
               m.id === assistantId
                 ? { ...m, content: accumulated, statusText: undefined }
@@ -441,7 +488,7 @@ export default function App() {
             )
           );
         } else if (evt.type === 'message_complete') {
-          updateActiveMessages((prev) =>
+          updateConversationMessages(targetConvId, (prev) =>
             prev.map((m) =>
               m.id === assistantId
                 ? {
@@ -462,7 +509,7 @@ export default function App() {
     } catch (err) {
       const isAbort = (err as Error).name === 'AbortError';
       if (isAbort) {
-        updateActiveMessages((prev) =>
+        updateConversationMessages(targetConvId, (prev) =>
           prev.map((m) =>
             m.id === assistantId
               ? {
@@ -476,11 +523,11 @@ export default function App() {
         );
       } else {
         const msg = err instanceof Error ? err.message : '未知错误';
-        if (!accumulated) {
+        if (!accumulated && activeConvIdRef.current === targetConvId) {
           setPendingImages(imagesSnapshot);
           setPendingAudios(audiosSnapshot);
         }
-        updateActiveMessages((prev) =>
+        updateConversationMessages(targetConvId, (prev) =>
           prev.map((m) =>
             m.id === assistantId
               ? {
@@ -495,20 +542,19 @@ export default function App() {
         notify('error', '问答请求失败', msg);
       }
     } finally {
-      chatAbortRef.current = null;
-      setIsStreaming(false);
-      updateActiveMessages((prev) =>
+      chatAbortsRef.current.delete(targetConvId);
+      setStreamingConvIds((prev) => prev.filter((id) => id !== targetConvId));
+      updateConversationMessages(targetConvId, (prev) =>
         prev.map((m) => (m.id === assistantId ? { ...m, isStreaming: false } : m))
       );
     }
   };
 
   const handleStop = () => {
-    chatAbortRef.current?.abort();
+    chatAbortsRef.current.get(activeConvId)?.abort();
   };
 
   const handleNewConversation = () => {
-    if (isStreaming) handleStop();
     const created = createEmptyConversation(selectedKbId, {
       llmModel: effectiveLlmModel,
       llmBaseUrl: providerSettings.llmBaseUrl,
@@ -519,7 +565,6 @@ export default function App() {
   };
 
   const handleSelectConversation = (id: string) => {
-    if (isStreaming) handleStop();
     const target = conversations.find((c) => c.id === id);
     if (!target) return;
     setActiveConvId(id);
@@ -527,6 +572,9 @@ export default function App() {
   };
 
   const handleDeleteConversation = (id: string) => {
+    chatAbortsRef.current.get(id)?.abort();
+    chatAbortsRef.current.delete(id);
+    setStreamingConvIds((prev) => prev.filter((sid) => sid !== id));
     setConversations((prev) => {
       const remaining = prev.filter((c) => c.id !== id);
       if (remaining.length === 0) {
@@ -574,6 +622,7 @@ export default function App() {
           onMobileOpenChange={setMobileMenuOpen}
           conversations={conversations}
           activeConversationId={activeConvId}
+          streamingConvIds={streamingConvIds}
           onSelectConversation={handleSelectConversation}
           onNewConversation={handleNewConversation}
           onDeleteConversation={handleDeleteConversation}
@@ -716,7 +765,7 @@ export default function App() {
             isCustomKey={Boolean(providerSettings.llmApiKey.trim())}
             pdfParserMode={effectivePdfParserMode}
             onChangePdfParserMode={handleChangePdfParserMode}
-            isStreaming={isStreaming}
+            isStreaming={isActiveStreaming}
             isTranscribingAudio={isTranscribingAudio}
             pdfProgress={pdfProgress}
             pendingImages={pendingImages}
