@@ -526,8 +526,18 @@ export default function App() {
       } else {
         const msg = err instanceof Error ? err.message : '未知错误';
         if (restoreOnEmptyError && !accumulated && activeConvIdRef.current === targetConvId) {
-          setPendingImages(imagesSnapshot);
-          setPendingAudios(audiosSnapshot);
+          if (imagesSnapshot.length > 0) {
+            setPendingImages((prev) => [
+              ...imagesSnapshot.filter((s) => !prev.some((p) => p.id === s.id)),
+              ...prev,
+            ]);
+          }
+          if (audiosSnapshot.length > 0) {
+            setPendingAudios((prev) => [
+              ...audiosSnapshot.filter((s) => !prev.some((p) => p.id === s.id)),
+              ...prev,
+            ]);
+          }
         }
         updateConversationMessages(targetConvId, (prev) =>
           prev.map((m) =>

@@ -29,6 +29,23 @@ function buildProviderHeaders(settings?: UserProviderSettings): Record<string, s
   return headers;
 }
 
+async function extractHttpError(res: Response, fallback: string): Promise<string> {
+  try {
+    const raw = (await res.text()).trim();
+    if (!raw) return fallback;
+    try {
+      const parsed = JSON.parse(raw) as { detail?: unknown; message?: unknown };
+      if (typeof parsed.detail === 'string' && parsed.detail.trim()) return parsed.detail.trim();
+      if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message.trim();
+    } catch {
+      // 非 JSON 响应直接返回原始文本（如 502 网关页）
+    }
+    return raw.slice(0, 300);
+  } catch {
+    return fallback;
+  }
+}
+
 export interface ChatStreamRequest {
   message: string;
   images?: string[];
@@ -134,8 +151,7 @@ export const apiClient = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      const detail = await res.text();
-      throw new Error(detail || `创建知识库失败 (${res.status})`);
+      throw new Error(await extractHttpError(res, `创建知识库失败 (${res.status})`));
     }
     return res.json();
   },
@@ -163,14 +179,7 @@ export const apiClient = {
       { method: 'DELETE' }
     );
     if (!res.ok) {
-      let msg = `删除知识库失败 (${res.status})`;
-      try {
-        const data = await res.json();
-        if (data.detail) msg = data.detail;
-      } catch {
-        // ignore
-      }
-      throw new Error(msg);
+      throw new Error(await extractHttpError(res, `删除知识库失败 (${res.status})`));
     }
   },
 
@@ -194,8 +203,7 @@ export const apiClient = {
     });
 
     if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(errText || `PDF 上传失败 (${res.status})`);
+      throw new Error(await extractHttpError(res, `PDF 上传失败 (${res.status})`));
     }
 
     for await (const event of parseSseStream<PdfUploadEvent>(res)) {
@@ -233,14 +241,7 @@ export const apiClient = {
     });
 
     if (!res.ok) {
-      let msg = `音频转写失败 (${res.status})`;
-      try {
-        const data = await res.json();
-        if (data.detail) msg = data.detail;
-      } catch {
-        // ignore
-      }
-      throw new Error(msg);
+      throw new Error(await extractHttpError(res, `音频转写失败 (${res.status})`));
     }
 
     return res.json();
@@ -263,15 +264,7 @@ export const apiClient = {
     });
 
     if (!res.ok) {
-      let errMsg = `请求失败 (${res.status})`;
-      try {
-        const data = await res.json();
-        if (data.detail) errMsg = data.detail;
-      } catch {
-        const text = await res.text();
-        if (text) errMsg = text;
-      }
-      throw new Error(errMsg);
+      throw new Error(await extractHttpError(res, `请求失败 (${res.status})`));
     }
 
     for await (const event of parseSseStream<ChatStreamEvent>(res)) {

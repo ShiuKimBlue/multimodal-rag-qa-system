@@ -151,7 +151,14 @@ export function ChatInput({
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (canSend) onSend();
+      if (canSend) {
+        onSend();
+      } else if (
+        isStreaming &&
+        (value.trim() || pendingImages.length > 0 || pendingAudios.length > 0)
+      ) {
+        onNotify('info', '当前回复生成中', '生成完成或点击右下角停止后即可发送');
+      }
     }
   };
 
@@ -538,9 +545,12 @@ export function ChatInput({
             value={value}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="输入问题检索当前知识库，或上传图片 / 语音提问..."
+            placeholder={
+              isStreaming
+                ? '智能体正在回复中，可先编辑下一条提问...'
+                : '输入问题检索当前知识库，或上传图片 / 语音提问...'
+            }
             className="min-h-[42px] max-h-36 resize-none border-0 bg-transparent dark:bg-transparent shadow-none focus-visible:ring-0 focus-visible:border-transparent px-3.5 pt-3 pb-1.5 text-base sm:text-sm leading-relaxed"
-            disabled={isStreaming}
           />
 
           <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-1">
@@ -550,7 +560,7 @@ export function ChatInput({
                 variant="ghost"
                 size="icon"
                 onClick={() => pdfInputRef.current?.click()}
-                disabled={isStreaming || pdfProgress.active}
+                disabled={pdfProgress.active}
                 title="上传 PDF 到当前知识库"
                 className="w-8 h-8 rounded-lg text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
               >
@@ -561,7 +571,6 @@ export function ChatInput({
                 variant="ghost"
                 size="icon"
                 onClick={() => imageInputRef.current?.click()}
-                disabled={isStreaming}
                 title="上传图片（手机支持直接拍照）"
                 className="w-8 h-8 rounded-lg text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
               >
@@ -572,7 +581,7 @@ export function ChatInput({
                 variant="ghost"
                 size="icon"
                 onClick={() => audioInputRef.current?.click()}
-                disabled={isStreaming || isTranscribingAudio || isRecording}
+                disabled={isTranscribingAudio || isRecording}
                 title="上传音频文件 (Qwen3-ASR)"
                 className="w-8 h-8 rounded-lg text-muted-foreground hover:text-foreground active:scale-95 transition-transform"
               >
@@ -584,7 +593,7 @@ export function ChatInput({
                   variant={isRecording ? 'destructive' : 'ghost'}
                   size="icon"
                   onClick={() => void toggleRecording()}
-                  disabled={isStreaming || isTranscribingAudio}
+                  disabled={isTranscribingAudio}
                   title={isRecording ? '停止录音' : '实时麦克风录音转写'}
                   className={cn(
                     'w-8 h-8 rounded-lg active:scale-95 transition-transform',
@@ -597,7 +606,7 @@ export function ChatInput({
               <button
                 type="button"
                 onClick={onToggleAudioDiarize}
-                disabled={isStreaming || isTranscribingAudio || isRecording}
+                disabled={isTranscribingAudio || isRecording}
                 title={
                   audioDiarize
                     ? '已开启说话人分离（Fun-ASR，适合会议纪要与分角色提问）；点击切回 Qwen3-ASR 单人转写'
