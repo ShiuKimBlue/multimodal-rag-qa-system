@@ -57,7 +57,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="多模态RAG智能问答系统 API",
-    description="基于 LangChain 1.x + PyMuPDF / MinerU v4 + Qwen3-ASR 的轻量持久化 RAG 服务",
+    description="基于 LangChain + PyMuPDF / MinerU v4 + Qwen3-ASR 的轻量持久化 RAG 服务",
     version="2.0.0",
     lifespan=lifespan,
 )

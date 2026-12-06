@@ -29,7 +29,7 @@ export function Navbar({
   const langchainLabel =
     health?.langchain_version && health.langchain_version !== 'unknown'
       ? `LangChain v${health.langchain_version}`
-      : 'LangChain 1.5';
+      : 'LangChain';
 
   const statusLabel = healthLoading
     ? '唤醒中'

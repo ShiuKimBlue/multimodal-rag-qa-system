@@ -265,7 +265,7 @@ async def stream_rag_agent_response(
     provider: ProviderConfig,
     is_disconnected: Callable[[], Awaitable[bool]],
 ) -> AsyncGenerator[Dict[str, Any], None]:
-    """基于 LangChain 1.x create_agent 编排持久 RAG 工具检索与 SSE 流式生成。"""
+    """基于 LangChain create_agent 编排持久 RAG 工具检索与 SSE 流式生成。"""
     if not provider.llm_api_key:
         yield {
             "type": "error",
