@@ -5,7 +5,7 @@
 *A compact full-stack system connecting enterprise documents, visual QA, and diarized meeting audio with traceable page citations.*  
 *面向企业文档、视觉图像与会议语音的轻量多模态问答系统，让每次回答都有页码可查。*
 
-![Multimodal RAG QA System](./demo.png)
+![](./demo.png)
 
 *Upload PDFs, images, and meeting audio. Every answer links straight back to its source page.*  
 *结合文档知识库、视觉图像与会议语音进行问答，回答自带页码角标与原文溯源。*
