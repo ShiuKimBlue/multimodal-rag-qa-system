@@ -384,24 +384,8 @@ export default function App() {
     }
   };
 
-  const sendMessage = async (overrideText?: string) => {
-    const text = (overrideText ?? inputValue).trim();
-    const targetConvId = activeConversation.id;
-    if (
-      (!text && pendingImages.length === 0 && pendingAudios.length === 0) ||
-      streamingConvIds.includes(targetConvId) ||
-      chatAbortsRef.current.has(targetConvId)
-    ) {
-      return;
-    }
-
-    const targetKbId = selectedKbId;
-    const targetModel = effectiveLlmModel;
-    const targetSettings: UserProviderSettings = { ...providerSettings, llmModel: targetModel };
-
-    const imagesSnapshot = [...pendingImages];
-    const audiosSnapshot = [...pendingAudios];
-    const historySnapshot = activeConversation.messages.map((m) => ({
+  const serializeHistory = (list: ChatMessage[]) =>
+    list.map((m) => ({
       role: m.role,
       content: m.content,
       images: m.images?.map((i) => i.dataUrl),
@@ -411,40 +395,29 @@ export default function App() {
       })),
     }));
 
-    const userMsg: ChatMessage = {
-      id: `u_${Date.now()}`,
-      role: 'user',
-      content: text,
-      images: imagesSnapshot.length > 0 ? imagesSnapshot : undefined,
-      audios: audiosSnapshot.length > 0 ? audiosSnapshot : undefined,
-      timestamp: new Date().toISOString(),
-    };
-
-    const assistantId = `a_${Date.now() + 1}`;
-    const assistantPlaceholder: ChatMessage = {
-      id: assistantId,
-      role: 'assistant',
-      content: '',
-      timestamp: new Date().toISOString(),
-      isStreaming: true,
-      statusText: '正在检索知识库并组织回答...',
-    };
-
-    const nextTitle =
-      activeConversation.messages.length === 0
-        ? (text || imagesSnapshot[0]?.name || audiosSnapshot[0]?.filename || '新对话').slice(0, 24)
-        : undefined;
-
-    if (!overrideText) setInputValue('');
-    setPendingImages([]);
-    setPendingAudios([]);
-    setStreamingConvIds((prev) => (prev.includes(targetConvId) ? prev : [...prev, targetConvId]));
-
-    updateConversationMessages(targetConvId, (prev) => [...prev, userMsg, assistantPlaceholder], {
-      newTitle: nextTitle,
-      kbId: targetKbId,
-    });
-
+  const executeAssistantStream = async ({
+    targetConvId,
+    targetKbId,
+    targetModel,
+    targetSettings,
+    assistantId,
+    promptText,
+    imagesSnapshot,
+    audiosSnapshot,
+    historySnapshot,
+    restoreOnEmptyError = false,
+  }: {
+    targetConvId: string;
+    targetKbId: string;
+    targetModel: string;
+    targetSettings: UserProviderSettings;
+    assistantId: string;
+    promptText: string;
+    imagesSnapshot: ImageAttachment[];
+    audiosSnapshot: AudioAttachment[];
+    historySnapshot: ReturnType<typeof serializeHistory>;
+    restoreOnEmptyError?: boolean;
+  }) => {
     const controller = new AbortController();
     chatAbortsRef.current.set(targetConvId, controller);
 
@@ -453,7 +426,7 @@ export default function App() {
     try {
       for await (const evt of apiClient.streamChat(
         {
-          message: text,
+          message: promptText,
           images: imagesSnapshot.map((i) => i.dataUrl),
           audio_transcriptions: audiosSnapshot.map((a) => ({
             filename: a.filename,
@@ -523,7 +496,7 @@ export default function App() {
         );
       } else {
         const msg = err instanceof Error ? err.message : '未知错误';
-        if (!accumulated && activeConvIdRef.current === targetConvId) {
+        if (restoreOnEmptyError && !accumulated && activeConvIdRef.current === targetConvId) {
           setPendingImages(imagesSnapshot);
           setPendingAudios(audiosSnapshot);
         }
@@ -548,6 +521,129 @@ export default function App() {
         prev.map((m) => (m.id === assistantId ? { ...m, isStreaming: false } : m))
       );
     }
+  };
+
+  const sendMessage = async (overrideText?: string) => {
+    const text = (overrideText ?? inputValue).trim();
+    const targetConvId = activeConversation.id;
+    if (
+      (!text && pendingImages.length === 0 && pendingAudios.length === 0) ||
+      streamingConvIds.includes(targetConvId) ||
+      chatAbortsRef.current.has(targetConvId)
+    ) {
+      return;
+    }
+
+    const targetKbId = selectedKbId;
+    const targetModel = effectiveLlmModel;
+    const targetSettings: UserProviderSettings = { ...providerSettings, llmModel: targetModel };
+
+    const imagesSnapshot = [...pendingImages];
+    const audiosSnapshot = [...pendingAudios];
+    const historySnapshot = serializeHistory(activeConversation.messages);
+
+    const userMsg: ChatMessage = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      content: text,
+      images: imagesSnapshot.length > 0 ? imagesSnapshot : undefined,
+      audios: audiosSnapshot.length > 0 ? audiosSnapshot : undefined,
+      timestamp: new Date().toISOString(),
+    };
+
+    const assistantId = `a_${Date.now() + 1}`;
+    const assistantPlaceholder: ChatMessage = {
+      id: assistantId,
+      role: 'assistant',
+      content: '',
+      timestamp: new Date().toISOString(),
+      isStreaming: true,
+      statusText: '正在检索知识库并组织回答...',
+    };
+
+    const nextTitle =
+      activeConversation.messages.length === 0
+        ? (text || imagesSnapshot[0]?.name || audiosSnapshot[0]?.filename || '新对话').slice(0, 24)
+        : undefined;
+
+    if (!overrideText) setInputValue('');
+    setPendingImages([]);
+    setPendingAudios([]);
+    setStreamingConvIds((prev) => (prev.includes(targetConvId) ? prev : [...prev, targetConvId]));
+
+    updateConversationMessages(targetConvId, (prev) => [...prev, userMsg, assistantPlaceholder], {
+      newTitle: nextTitle,
+      kbId: targetKbId,
+    });
+
+    await executeAssistantStream({
+      targetConvId,
+      targetKbId,
+      targetModel,
+      targetSettings,
+      assistantId,
+      promptText: text,
+      imagesSnapshot,
+      audiosSnapshot,
+      historySnapshot,
+      restoreOnEmptyError: true,
+    });
+  };
+
+  const handleRetryMessage = async (assistantMsgId: string) => {
+    const targetConv = activeConversation;
+    const targetConvId = targetConv.id;
+    if (
+      streamingConvIds.includes(targetConvId) ||
+      chatAbortsRef.current.has(targetConvId)
+    ) {
+      return;
+    }
+
+    const assistantIdx = targetConv.messages.findIndex((m) => m.id === assistantMsgId);
+    if (assistantIdx <= 0) return;
+    const userMsg = targetConv.messages[assistantIdx - 1];
+    if (!userMsg || userMsg.role !== 'user') return;
+
+    const targetKbId = selectedKbId;
+    const targetModel = effectiveLlmModel;
+    const targetSettings: UserProviderSettings = { ...providerSettings, llmModel: targetModel };
+    const historySnapshot = serializeHistory(targetConv.messages.slice(0, assistantIdx - 1));
+    const imagesSnapshot = userMsg.images ? [...userMsg.images] : [];
+    const audiosSnapshot = userMsg.audios ? [...userMsg.audios] : [];
+
+    setStreamingConvIds((prev) => (prev.includes(targetConvId) ? prev : [...prev, targetConvId]));
+    updateConversationMessages(
+      targetConvId,
+      (prev) =>
+        prev.slice(0, assistantIdx + 1).map((m, idx) =>
+          idx === assistantIdx
+            ? {
+                ...m,
+                content: '',
+                references: undefined,
+                retrievedCount: undefined,
+                timestamp: new Date().toISOString(),
+                isStreaming: true,
+                statusText: '正在重新检索知识库并组织回答...',
+              }
+            : m
+        ),
+      { kbId: targetKbId }
+    );
+
+    await executeAssistantStream({
+      targetConvId,
+      targetKbId,
+      targetModel,
+      targetSettings,
+      assistantId: assistantMsgId,
+      promptText: userMsg.content,
+      imagesSnapshot,
+      audiosSnapshot,
+      historySnapshot,
+      restoreOnEmptyError: false,
+    });
   };
 
   const handleStop = () => {
@@ -739,14 +835,25 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-                messages.map((msg) => (
-                  <MessageBubble
-                    key={msg.id}
-                    message={msg}
-                    onReferenceClick={handleReferenceClick}
-                    onPreviewImage={(dataUrl, name) => setPreviewImage({ dataUrl, name })}
-                  />
-                ))
+                messages.map((msg, idx) => {
+                  const canRetry =
+                    msg.role === 'assistant' &&
+                    idx === messages.length - 1 &&
+                    idx > 0 &&
+                    messages[idx - 1]?.role === 'user' &&
+                    !msg.isStreaming &&
+                    !isActiveStreaming;
+                  return (
+                    <MessageBubble
+                      key={msg.id}
+                      message={msg}
+                      canRetry={canRetry}
+                      onRetry={() => void handleRetryMessage(msg.id)}
+                      onReferenceClick={handleReferenceClick}
+                      onPreviewImage={(dataUrl, name) => setPreviewImage({ dataUrl, name })}
+                    />
+                  );
+                })
               )}
             </div>
           </div>

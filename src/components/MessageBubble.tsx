@@ -1,6 +1,6 @@
 import { ReactNode, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Bot, Check, Copy, FileSearch, Mic, User } from 'lucide-react';
+import { Bot, Check, Copy, FileSearch, Mic, RotateCcw, User } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ChatMessage, ReferenceItem } from '../types';
@@ -11,6 +11,8 @@ import { cn } from './ui/utils';
 
 interface MessageBubbleProps {
   message: ChatMessage;
+  canRetry?: boolean;
+  onRetry?: () => void;
   onReferenceClick: (references: ReferenceItem[], clicked: ReferenceItem) => void;
   onPreviewImage?: (dataUrl: string, name: string) => void;
 }
@@ -80,6 +82,8 @@ function CodeBlock({
 
 export function MessageBubble({
   message,
+  canRetry = false,
+  onRetry,
   onReferenceClick,
   onPreviewImage,
 }: MessageBubbleProps) {
@@ -291,44 +295,57 @@ export function MessageBubble({
           )
         )}
 
-        {/* 引用汇总 + 复制按钮 */}
+        {/* 引用汇总 + 复制 / 重试操作栏 */}
         {!isUser && !message.isStreaming && (references.length > 0 || message.content) && (
-          <div className="mt-3 pt-2.5 border-t border-border/70 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {references.length > 0 && (
-                <>
-                  <span className="text-[11px] text-muted-foreground mr-0.5">参考依据:</span>
-                  {references.map((ref) => (
-                    <button
-                      key={ref.id}
-                      type="button"
-                      onClick={() => onReferenceClick(references, ref)}
-                      className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-muted hover:bg-accent text-foreground border border-border/70 transition-colors active:scale-95"
-                    >
-                      <span className="font-semibold text-blue-600 dark:text-blue-400">
-                        [{ref.id}]
-                      </span>
-                      <span className="max-w-[130px] truncate">{ref.source}</span>
-                      <span className="text-muted-foreground">P.{ref.page}</span>
-                    </button>
-                  ))}
-                </>
-              )}
-            </div>
+          <div className="mt-3 pt-2.5 border-t border-border/70 space-y-2">
+            {references.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-muted-foreground mr-0.5">参考依据:</span>
+                {references.map((ref) => (
+                  <button
+                    key={ref.id}
+                    type="button"
+                    onClick={() => onReferenceClick(references, ref)}
+                    className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-muted hover:bg-accent text-foreground border border-border/70 transition-colors active:scale-95"
+                  >
+                    <span className="font-semibold text-blue-600 dark:text-blue-400">
+                      [{ref.id}]
+                    </span>
+                    <span className="max-w-[130px] truncate">{ref.source}</span>
+                    <span className="text-muted-foreground">P.{ref.page}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {message.content && (
-              <button
-                type="button"
-                onClick={() => void handleCopyMessage()}
-                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors px-1.5 py-0.5 rounded-md hover:bg-muted"
-              >
-                {copiedMsg ? (
-                  <Check className="w-3 h-3 text-emerald-500" />
-                ) : (
-                  <Copy className="w-3 h-3" />
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyMessage()}
+                  title="复制回答"
+                  className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors px-1.5 py-0.5 rounded-md hover:bg-muted active:scale-95"
+                >
+                  {copiedMsg ? (
+                    <Check className="w-3 h-3 text-emerald-500" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  <span>{copiedMsg ? '已复制' : '复制'}</span>
+                </button>
+
+                {canRetry && onRetry && (
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    title="重新生成回答"
+                    className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors px-1.5 py-0.5 rounded-md hover:bg-muted active:scale-95"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>重试</span>
+                  </button>
                 )}
-                <span>{copiedMsg ? '已复制' : '复制'}</span>
-              </button>
+              </div>
             )}
           </div>
         )}
