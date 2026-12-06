@@ -35,11 +35,21 @@ const STORAGE_KEYS = {
   providerSettings: 'mm_rag_provider_settings_v2',
 } as const;
 
-function createEmptyConversation(kbId: string = APP_META.defaultKbId): Conversation {
+function normalizeBaseUrl(url?: string): string {
+  return (url || '').trim().replace(/\/+$/, '');
+}
+
+function createEmptyConversation(
+  kbId: string = APP_META.defaultKbId,
+  defaults?: { llmModel: string; llmBaseUrl: string; pdfParserMode: PdfParserMode }
+): Conversation {
   return {
     id: `conv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     title: '新对话',
     kbId,
+    llmModel: defaults?.llmModel,
+    llmBaseUrl: defaults?.llmBaseUrl,
+    pdfParserMode: defaults?.pdfParserMode,
     messages: [],
     updatedAt: new Date().toISOString(),
   };
@@ -90,6 +100,15 @@ export default function App() {
 
   const activeConversation =
     conversations.find((c) => c.id === activeConvId) || conversations[0];
+
+  const effectiveLlmModel =
+    activeConversation?.llmModel &&
+    normalizeBaseUrl(activeConversation.llmBaseUrl) === normalizeBaseUrl(providerSettings.llmBaseUrl)
+      ? activeConversation.llmModel
+      : providerSettings.llmModel;
+
+  const effectivePdfParserMode: PdfParserMode =
+    activeConversation?.pdfParserMode || providerSettings.pdfParserMode;
 
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBaseInfo[]>([
     {
@@ -154,12 +173,39 @@ export default function App() {
 
   const handleSaveSettings = (next: UserProviderSettings) => {
     setProviderSettings(next);
+    setConversations((prev) =>
+      prev.map((conv) =>
+        conv.id === activeConvId
+          ? {
+              ...conv,
+              llmModel: next.llmModel,
+              llmBaseUrl: next.llmBaseUrl,
+              pdfParserMode: next.pdfParserMode,
+            }
+          : conv
+      )
+    );
     try {
       localStorage.setItem(STORAGE_KEYS.providerSettings, JSON.stringify(next));
     } catch {
       // ignore
     }
-    notify('success', '设置已保存', `当前模型: ${next.llmModel}`);
+    notify('success', '设置已保存', `当前对话模型: ${next.llmModel}`);
+  };
+
+  const handleChangePdfParserMode = (mode: PdfParserMode) => {
+    setConversations((prev) =>
+      prev.map((conv) =>
+        conv.id === activeConvId ? { ...conv, pdfParserMode: mode } : conv
+      )
+    );
+    const nextSettings: UserProviderSettings = { ...providerSettings, pdfParserMode: mode };
+    setProviderSettings(nextSettings);
+    try {
+      localStorage.setItem(STORAGE_KEYS.providerSettings, JSON.stringify(nextSettings));
+    } catch {
+      // ignore
+    }
   };
 
   const refreshKnowledgeBases = useCallback(async () => {
@@ -267,7 +313,7 @@ export default function App() {
   const handleUploadPdfToKb = async (
     file: File,
     kbId: string = selectedKbId,
-    parserMode: PdfParserMode = providerSettings.pdfParserMode
+    parserMode: PdfParserMode = effectivePdfParserMode
   ) => {
     setPdfProgress({
       active: true,
@@ -368,11 +414,11 @@ export default function App() {
           })),
           history: historySnapshot,
           kb_id: selectedKbId,
-          model: providerSettings.llmModel,
+          model: effectiveLlmModel,
           thread_id: activeConversation.id,
           top_k: 5,
         },
-        providerSettings,
+        { ...providerSettings, llmModel: effectiveLlmModel },
         controller.signal
       )) {
         if (evt.type === 'status') {
@@ -463,7 +509,11 @@ export default function App() {
 
   const handleNewConversation = () => {
     if (isStreaming) handleStop();
-    const created = createEmptyConversation(selectedKbId);
+    const created = createEmptyConversation(selectedKbId, {
+      llmModel: effectiveLlmModel,
+      llmBaseUrl: providerSettings.llmBaseUrl,
+      pdfParserMode: effectivePdfParserMode,
+    });
     setConversations((prev) => [created, ...prev]);
     setActiveConvId(created.id);
   };
@@ -480,7 +530,11 @@ export default function App() {
     setConversations((prev) => {
       const remaining = prev.filter((c) => c.id !== id);
       if (remaining.length === 0) {
-        const fresh = createEmptyConversation(selectedKbId);
+        const fresh = createEmptyConversation(selectedKbId, {
+          llmModel: effectiveLlmModel,
+          llmBaseUrl: providerSettings.llmBaseUrl,
+          pdfParserMode: effectivePdfParserMode,
+        });
         setActiveConvId(fresh.id);
         return [fresh];
       }
@@ -498,10 +552,6 @@ export default function App() {
   };
 
   const messages = activeConversation?.messages || [];
-  const langchainTag =
-    health?.langchain_version && health.langchain_version !== 'unknown'
-      ? `LangChain v${health.langchain_version}`
-      : 'LangChain 1.5';
 
   return (
     <MotionConfig reducedMotion="user">
@@ -529,7 +579,6 @@ export default function App() {
           onDeleteConversation={handleDeleteConversation}
           onOpenKnowledgeManager={() => setKbDialogOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
-          onOpenHelp={() => setHelpOpen(true)}
           knowledgeBaseCount={knowledgeBases.length}
         />
 
@@ -538,9 +587,7 @@ export default function App() {
             knowledgeBases={knowledgeBases}
             selectedKbId={selectedKbId}
             onSelectKb={(id) => setSelectedKbId(id)}
-            providerSettings={providerSettings}
             onOpenKnowledgeManager={() => setKbDialogOpen(true)}
-            onOpenSettings={() => setSettingsOpen(true)}
             onOpenHelp={() => setHelpOpen(true)}
           />
 
@@ -556,8 +603,8 @@ export default function App() {
                     <h2 className="text-xl sm:text-3xl font-semibold tracking-tight">
                       {APP_META.title}
                     </h2>
-                    <p className="text-xs sm:text-sm text-muted-foreground max-w-2xl mx-auto leading-relaxed">
-                      {langchainTag} · 持久化混合 RAG · PyMuPDF / MinerU v4 · Qwen3-ASR · 精确页码溯源
+                    <p className="text-xs sm:text-sm text-muted-foreground max-w-xl mx-auto leading-relaxed">
+                      支持文档、图片与普粤语音联合检索，回答句句可溯源至原始页码。
                     </p>
                   </div>
 
@@ -665,11 +712,10 @@ export default function App() {
             onUploadAudio={(f) => void handleUploadAudio(f)}
             onOpenSettings={() => setSettingsOpen(true)}
             onNotify={notify}
-            activeModel={providerSettings.llmModel}
-            pdfParserMode={providerSettings.pdfParserMode}
-            onChangePdfParserMode={(mode) =>
-              handleSaveSettings({ ...providerSettings, pdfParserMode: mode })
-            }
+            activeModel={effectiveLlmModel}
+            isCustomKey={Boolean(providerSettings.llmApiKey.trim())}
+            pdfParserMode={effectivePdfParserMode}
+            onChangePdfParserMode={handleChangePdfParserMode}
             isStreaming={isStreaming}
             isTranscribingAudio={isTranscribingAudio}
             pdfProgress={pdfProgress}
@@ -701,14 +747,18 @@ export default function App() {
         onSelectKb={setSelectedKbId}
         onRefreshKbs={refreshKnowledgeBases}
         onUploadPdfToKb={handleUploadPdfToKb}
-        defaultParserMode={providerSettings.pdfParserMode}
+        defaultParserMode={effectivePdfParserMode}
         onNotify={notify}
       />
 
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
-        settings={providerSettings}
+        settings={{
+          ...providerSettings,
+          llmModel: effectiveLlmModel,
+          pdfParserMode: effectivePdfParserMode,
+        }}
         onSave={handleSaveSettings}
       />
 

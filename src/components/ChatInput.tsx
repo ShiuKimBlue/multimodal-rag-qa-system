@@ -2,6 +2,7 @@ import { KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
+  Cpu,
   FileText,
   Image as ImageIcon,
   Loader2,
@@ -36,6 +37,7 @@ interface ChatInputProps {
   onOpenSettings: () => void;
   onNotify: (type: 'error' | 'warning' | 'info' | 'success', title: string, description?: string) => void;
   activeModel: string;
+  isCustomKey: boolean;
   pdfParserMode: PdfParserMode;
   onChangePdfParserMode: (mode: PdfParserMode) => void;
   isStreaming: boolean;
@@ -73,6 +75,7 @@ export function ChatInput({
   onOpenSettings,
   onNotify,
   activeModel,
+  isCustomKey,
   pdfParserMode,
   onChangePdfParserMode,
   isStreaming,
@@ -331,19 +334,41 @@ export function ChatInput({
           )}
         </AnimatePresence>
 
-        <div className="flex items-center justify-between text-[11px] text-muted-foreground px-0.5">
-          <div className="flex items-center gap-1.5">
-            <FileText className="w-3.5 h-3.5 text-orange-500 flex-shrink-0" />
-            <span className="hidden xs:inline">PDF 解析:</span>
-            <div className="inline-flex rounded-md border border-border bg-muted/50 p-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground px-0.5">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title="当前对话模型（点击切换或配置 API Key）"
+              className="inline-flex items-center gap-1.5 h-7 px-2 rounded-lg border border-border bg-muted/50 hover:bg-accent text-foreground transition-colors active:scale-95 max-w-[168px] sm:max-w-[230px]"
+            >
+              <Cpu className="w-3.5 h-3.5 text-indigo-500 flex-shrink-0" />
+              <span className="truncate font-medium">{activeModel}</span>
+              <span
+                className={cn(
+                  'inline-flex items-center px-1.5 py-0.5 rounded text-[10px] leading-none flex-shrink-0',
+                  isCustomKey
+                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-background text-muted-foreground border border-border/70'
+                )}
+              >
+                {isCustomKey ? '自定义' : '演示'}
+              </span>
+            </button>
+
+            <div
+              className="inline-flex items-center h-7 rounded-lg border border-border bg-muted/50 p-0.5 gap-0.5"
+              title="当前对话 PDF 解析引擎"
+            >
+              <FileText className="w-3.5 h-3.5 text-orange-500 ml-1.5 mr-1 flex-shrink-0" />
               <button
                 type="button"
                 onClick={() => onChangePdfParserMode('pymupdf')}
                 className={cn(
-                  'px-2 py-0.5 rounded text-[11px] transition-colors',
+                  'h-6 px-2 rounded-md text-[11px] transition-colors',
                   pdfParserMode === 'pymupdf'
                     ? 'bg-background text-foreground shadow-sm font-medium'
-                    : 'hover:text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
                 )}
               >
                 PyMuPDF
@@ -352,17 +377,17 @@ export function ChatInput({
                 type="button"
                 onClick={() => onChangePdfParserMode('mineru')}
                 className={cn(
-                  'px-2 py-0.5 rounded text-[11px] transition-colors',
+                  'h-6 px-2 rounded-md text-[11px] transition-colors',
                   pdfParserMode === 'mineru'
                     ? 'bg-background text-foreground shadow-sm font-medium'
-                    : 'hover:text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
                 )}
               >
                 MinerU v4
               </button>
             </div>
           </div>
-          <span className="hidden sm:inline">Enter 发送 · Shift+Enter 换行</span>
+          <span className="hidden sm:inline flex-shrink-0">Enter 发送 · Shift+Enter 换行</span>
         </div>
 
         <div className="flex items-end gap-2">

@@ -2,10 +2,8 @@ import {
   BookOpen,
   ChevronLeft,
   Cpu,
-  HelpCircle,
   MessageSquare,
   Plus,
-  Settings,
   Trash2,
 } from 'lucide-react';
 import { Conversation } from '../types';
@@ -28,7 +26,6 @@ interface SidebarProps {
   onDeleteConversation: (id: string) => void;
   onOpenKnowledgeManager: () => void;
   onOpenSettings: () => void;
-  onOpenHelp: () => void;
   knowledgeBaseCount: number;
 }
 
@@ -41,16 +38,15 @@ function SidebarBody({
   onDeleteConversation,
   onOpenKnowledgeManager,
   onOpenSettings,
-  onOpenHelp,
   knowledgeBaseCount,
 }: Omit<SidebarProps, 'onToggleCollapse' | 'mobileOpen' | 'onMobileOpenChange'>) {
   return (
     <div className="flex flex-col h-full min-h-0">
-      <div className="p-3 border-b border-border/60">
+      <div className="h-[60px] px-3 border-b border-border/70 flex items-center flex-shrink-0">
         <Button
           onClick={onNewConversation}
           className={cn(
-            'w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white shadow-sm active:scale-[0.98] transition-all',
+            'w-full h-9 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white shadow-sm active:scale-[0.98] transition-all',
             isCollapsed && 'px-0'
           )}
         >
@@ -59,32 +55,44 @@ function SidebarBody({
         </Button>
       </div>
 
-      {!isCollapsed && (
-        <div className="p-3 space-y-1">
+      <div className={cn('space-y-1', isCollapsed ? 'p-2' : 'p-3')}>
+        {!isCollapsed && (
           <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider px-2 pb-1">
             工作台模块
           </div>
-          <Button
-            variant="ghost"
-            onClick={onOpenKnowledgeManager}
-            className="w-full justify-start h-9 px-2 text-sm active:scale-[0.98] transition-transform"
-          >
-            <BookOpen className="w-4 h-4 text-blue-500 mr-2.5" />
-            <span className="flex-1 text-left">知识库与文档</span>
-            <Badge variant="secondary" className="text-[11px] px-1.5 h-5">
-              {knowledgeBaseCount}
-            </Badge>
-          </Button>
-          <Button
-            variant="ghost"
-            onClick={onOpenSettings}
-            className="w-full justify-start h-9 px-2 text-sm active:scale-[0.98] transition-transform"
-          >
-            <Cpu className="w-4 h-4 text-indigo-500 mr-2.5 flex-shrink-0" />
-            <span className="flex-1 text-left">模型与 OCR/ASR</span>
-          </Button>
-        </div>
-      )}
+        )}
+        <Button
+          variant="ghost"
+          onClick={onOpenKnowledgeManager}
+          title={isCollapsed ? '知识库与文档' : undefined}
+          className={cn(
+            'w-full h-9 text-sm active:scale-[0.98] transition-transform',
+            isCollapsed ? 'justify-center px-0' : 'justify-start px-2'
+          )}
+        >
+          <BookOpen className={cn('w-4 h-4 text-blue-500 flex-shrink-0', !isCollapsed && 'mr-2.5')} />
+          {!isCollapsed && (
+            <>
+              <span className="flex-1 text-left">知识库与文档</span>
+              <Badge variant="secondary" className="text-[11px] px-1.5 h-5">
+                {knowledgeBaseCount}
+              </Badge>
+            </>
+          )}
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={onOpenSettings}
+          title={isCollapsed ? '模型与 OCR/ASR' : undefined}
+          className={cn(
+            'w-full h-9 text-sm active:scale-[0.98] transition-transform',
+            isCollapsed ? 'justify-center px-0' : 'justify-start px-2'
+          )}
+        >
+          <Cpu className={cn('w-4 h-4 text-indigo-500 flex-shrink-0', !isCollapsed && 'mr-2.5')} />
+          {!isCollapsed && <span className="flex-1 text-left">模型与 OCR/ASR</span>}
+        </Button>
+      </div>
 
       <div className={isCollapsed ? 'px-2' : 'px-3'}>
         <Separator className="bg-border/60" />
@@ -161,25 +169,6 @@ function SidebarBody({
           </div>
         </ScrollArea>
       </div>
-
-      <div className="p-3 border-t border-border/60 space-y-1">
-        <Button
-          variant="ghost"
-          onClick={onOpenSettings}
-          className={cn('w-full justify-start h-9 text-sm', isCollapsed && 'justify-center px-0')}
-        >
-          <Settings className="w-4 h-4 flex-shrink-0" />
-          {!isCollapsed && <span className="ml-2.5">系统设置</span>}
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={onOpenHelp}
-          className={cn('w-full justify-start h-9 text-sm', isCollapsed && 'justify-center px-0')}
-        >
-          <HelpCircle className="w-4 h-4 flex-shrink-0" />
-          {!isCollapsed && <span className="ml-2.5">使用指南</span>}
-        </Button>
-      </div>
     </div>
   );
 }
@@ -201,7 +190,7 @@ export function Sidebar(props: SidebarProps) {
           size="icon"
           onClick={onToggleCollapse}
           aria-label={isCollapsed ? '展开侧边栏' : '收起侧边栏'}
-          className="absolute -right-3 top-5 z-40 w-6 h-6 rounded-full bg-background shadow-md border-border active:scale-95 transition-transform"
+          className="absolute -right-3 top-[18px] z-40 w-6 h-6 rounded-full bg-background shadow-md border-border active:scale-95 transition-transform"
         >
           <ChevronLeft
             className={cn(
@@ -219,7 +208,7 @@ export function Sidebar(props: SidebarProps) {
       {/* 手机竖屏抽屉式侧边栏 */}
       <Sheet open={mobileOpen} onOpenChange={onMobileOpenChange}>
         <SheetContent side="left" className="w-[82vw] max-w-[320px] p-0 flex flex-col">
-          <SheetHeader className="px-4 py-3 border-b border-border">
+          <SheetHeader className="h-[60px] px-4 border-b border-border/70 flex justify-center">
             <SheetTitle className="text-sm font-semibold text-left">导航与历史记录</SheetTitle>
           </SheetHeader>
           <div className="flex-1 min-h-0">
@@ -240,10 +229,6 @@ export function Sidebar(props: SidebarProps) {
               }}
               onOpenSettings={() => {
                 bodyProps.onOpenSettings();
-                onMobileOpenChange(false);
-              }}
-              onOpenHelp={() => {
-                bodyProps.onOpenHelp();
                 onMobileOpenChange(false);
               }}
             />

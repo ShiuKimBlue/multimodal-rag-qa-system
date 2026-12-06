@@ -66,6 +66,9 @@ export interface Conversation {
   id: string;
   title: string;
   kbId: string;
+  llmModel?: string;
+  llmBaseUrl?: string;
+  pdfParserMode?: PdfParserMode;
   messages: ChatMessage[];
   updatedAt: string;
 }
