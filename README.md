@@ -2,13 +2,13 @@
 
 <h1>Multimodal RAG QA System<br />多模态RAG智能问答系统</h1>
 
-*A compact full-stack system connecting enterprise documents, visual QA, and diarized meeting audio with traceable page citations.*  
-*面向企业文档、视觉图像与会议语音的轻量多模态问答系统，让每次回答都有页码可查。*
+<em>A compact full-stack system connecting enterprise documents, visual QA, and diarized meeting audio with traceable page citations.</em><br />
+<em>面向企业文档、视觉图像与会议语音的轻量多模态问答系统，让每次回答都有页码可查。</em>
 
 ![](./demo.png)
 
-*Upload PDFs, images, and meeting audio. Every answer links straight back to its source page.*  
-*结合文档知识库、视觉图像与会议语音进行问答，回答自带页码角标与原文溯源。*
+<em>Upload PDFs, images, and meeting audio. Every answer links straight back to its source page.</em><br />
+<em>结合文档知识库、视觉图像与会议语音进行问答，回答自带页码角标与原文溯源。</em>
 
 If this project saved you time writing boilerplate, leave a ⭐, then open the **[Live Demo](https://multimodal-rag-qa-system.vercel.app/)**.  
 如果这个项目帮你省了糊代码的时间，下滑前顺手点个 ⭐，再打开 **[在线体验](https://multimodal-rag-qa-system.vercel.app/)** 实测一下叭。
@@ -60,7 +60,7 @@ Built around one clean, persistent pipeline without heavy local ML dependencies 
 
 ---
 
-## 🗺️ Project Map · 项目结构
+## 🗺️ Project Map · 项目地图
 
 ```text
 .
@@ -189,7 +189,7 @@ MIT 许可证。详见 [LICENSE](LICENSE)。开源万岁，署名即可。
 
 <div align="center">
 
-*Ask freely. Trace every claim.*  
-*只管提问，其余的，顺着角标回原文对账。*
+<em>Ask freely. Trace every claim.</em><br />
+<em>只管提问，其余的，顺着角标回原文对账。</em>
 
 </div>
