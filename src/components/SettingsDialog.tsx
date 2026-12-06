@@ -246,7 +246,7 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave }: Setting
 
           <TabsContent value="asr" className="space-y-3 pt-3">
             <p className="text-xs text-muted-foreground leading-relaxed">
-              采用 <strong>Qwen3-ASR</strong>（OpenAI 兼容 <code className="font-mono">input_audio</code> 接口），无需本地 ffmpeg，原生支持普通话、粤语及普粤混合识别，可接入阿里云百炼或兼容中转站。
+              常规语音使用 <strong>Qwen3-ASR</strong>（OpenAI 兼容 <code className="font-mono">input_audio</code>），精准识别普通话、粤语及普粤混合；若在输入框下方勾选<strong>「分离说话人」</strong>，将自动走阿里云百炼 <code className="font-mono">fun-asr</code> 异步通道（共用此处 API Key）完成多角色分离，方便直接生成会议纪要。
             </p>
 
             <div className="space-y-1.5">

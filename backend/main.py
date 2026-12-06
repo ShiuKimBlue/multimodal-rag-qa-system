@@ -15,7 +15,10 @@ from core.config import BACKEND_DIR, settings
 from core.security import demo_rate_limiter, extract_client_ip, resolve_provider_config
 from core.tracing import configure_langsmith_env
 from services.agent_service import stream_rag_agent_response
-from services.asr_service import transcribe_audio_with_qwen_asr
+from services.asr_service import (
+    transcribe_audio_with_diarization,
+    transcribe_audio_with_qwen_asr,
+)
 from services.demo_seed import DEMO_KB_ID
 from services.pdf_parser import parse_pdf_document
 from services.rag_store import rag_store
@@ -244,22 +247,38 @@ async def upload_and_index_pdf(
 
 
 @app.post("/api/audio/transcribe")
-async def transcribe_audio(request: Request, file: UploadFile = File(...)):
-    """使用 Qwen3-ASR 识别普通话、粤语及普粤混合语音。"""
+async def transcribe_audio(
+    request: Request,
+    file: UploadFile = File(...),
+    diarize: bool = Form(default=False),
+    speaker_count: int = Form(default=0),
+):
+    """使用 Qwen3-ASR 识别普通话/粤语语音，或按需启用 Fun-ASR 多说话人分离转写。"""
     provider = resolve_provider_config(request.headers)
     if provider.using_demo_asr:
         demo_rate_limiter.check_and_consume(extract_client_ip(request))
 
     audio_bytes = await file.read()
+    filename = file.filename or "audio.mp3"
     try:
-        result = await transcribe_audio_with_qwen_asr(
-            audio_bytes=audio_bytes,
-            filename=file.filename or "audio.mp3",
-            provider=provider,
-        )
+        if diarize:
+            result = await transcribe_audio_with_diarization(
+                audio_bytes=audio_bytes,
+                filename=filename,
+                provider=provider,
+                speaker_count=speaker_count,
+            )
+        else:
+            result = await transcribe_audio_with_qwen_asr(
+                audio_bytes=audio_bytes,
+                filename=filename,
+                provider=provider,
+            )
         return {"success": True, **result}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
     except Exception as exc:
         logger.error(f"音频转写失败: {exc}")
         raise HTTPException(status_code=500, detail=f"语音转写失败: {exc}") from exc

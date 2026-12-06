@@ -1,9 +1,10 @@
 import { ReactNode, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Bot, Check, Copy, FileSearch, Mic, RotateCcw, User } from 'lucide-react';
+import { Bot, Check, Copy, FileSearch, Mic, RotateCcw, User, Users } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ChatMessage, ReferenceItem } from '../types';
+import { formatMsTimestamp, getSpeakerBadgeStyle, resolveSpeakerName } from '../utils/audio';
 import { CitationBadge } from './CitationBadge';
 import { Avatar, AvatarFallback } from './ui/avatar';
 import { Badge } from './ui/badge';
@@ -165,24 +166,70 @@ export function MessageBubble({
 
         {message.audios && message.audios.length > 0 && (
           <div className="space-y-2 mb-2">
-            {message.audios.map((audio) => (
-              <div
-                key={audio.id}
-                className={cn(
-                  'p-2.5 rounded-xl border text-xs',
-                  isUser
-                    ? 'bg-white/12 border-white/20 text-white'
-                    : 'bg-muted/60 border-border text-foreground'
-                )}
-              >
-                <div className="flex items-center gap-1.5 font-medium mb-1">
-                  <Mic className="w-3.5 h-3.5" />
-                  <span className="truncate">{audio.filename}</span>
-                  <span className="opacity-75">· Qwen3-ASR</span>
+            {message.audios.map((audio) => {
+              if (audio.diarized && audio.segments && audio.segments.length > 0) {
+                const speakerCount =
+                  audio.speakers?.length ||
+                  new Set(audio.segments.map((s) => s.speaker_label)).size;
+
+                return (
+                  <div
+                    key={audio.id}
+                    className={cn(
+                      'p-2.5 rounded-xl border text-xs space-y-2',
+                      isUser
+                        ? 'bg-white/12 border-white/20 text-white'
+                        : 'bg-muted/60 border-border text-foreground'
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                      <Users className="w-3.5 h-3.5 flex-shrink-0" />
+                      <span className="truncate">{audio.filename}</span>
+                      <span className="opacity-75 text-[11px]">
+                        · Fun-ASR 说话人分离 ({speakerCount} 人 / {audio.segments.length} 段)
+                      </span>
+                    </div>
+                    <div className="max-h-48 overflow-y-auto chat-scroll space-y-1.5 pr-1">
+                      {audio.segments.map((seg, i) => (
+                        <div key={`${seg.begin_ms}_${i}`} className="flex items-start gap-1.5 leading-relaxed">
+                          <span
+                            className={cn(
+                              'px-1.5 py-0.5 rounded border text-[10px] font-medium flex-shrink-0 mt-0.5',
+                              getSpeakerBadgeStyle(seg.speaker_id, isUser)
+                            )}
+                          >
+                            {resolveSpeakerName(seg.speaker_label, audio.speakerNameMap)}
+                          </span>
+                          <span className="font-mono text-[10px] opacity-70 mt-0.5 flex-shrink-0">
+                            {formatMsTimestamp(seg.begin_ms)}
+                          </span>
+                          <span className="opacity-95 break-words">{seg.text}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={audio.id}
+                  className={cn(
+                    'p-2.5 rounded-xl border text-xs',
+                    isUser
+                      ? 'bg-white/12 border-white/20 text-white'
+                      : 'bg-muted/60 border-border text-foreground'
+                  )}
+                >
+                  <div className="flex items-center gap-1.5 font-medium mb-1">
+                    <Mic className="w-3.5 h-3.5" />
+                    <span className="truncate">{audio.filename}</span>
+                    <span className="opacity-75">· Qwen3-ASR</span>
+                  </div>
+                  <p className="opacity-95 leading-relaxed">“{audio.transcription}”</p>
                 </div>
-                <p className="opacity-95 leading-relaxed">“{audio.transcription}”</p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 

@@ -16,6 +16,7 @@ import { TopBar } from './components/TopBar';
 import { Badge } from './components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './components/ui/dialog';
 import { APP_META, DEFAULT_PROVIDER_SETTINGS, DEMO_PROMPTS } from './config/site';
+import { MEETING_MINUTES_PROMPT } from './utils/audio';
 import {
   AudioAttachment,
   ChatMessage,
@@ -147,6 +148,7 @@ export default function App() {
   const [inputValue, setInputValue] = useState('');
   const [streamingConvIds, setStreamingConvIds] = useState<string[]>([]);
   const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
+  const [audioDiarize, setAudioDiarize] = useState(false);
   const [pendingImages, setPendingImages] = useState<ImageAttachment[]>([]);
   const [pendingAudios, setPendingAudios] = useState<AudioAttachment[]>([]);
   const [pdfProgress, setPdfProgress] = useState({
@@ -327,7 +329,9 @@ export default function App() {
   const handleUploadAudio = async (file: File) => {
     setIsTranscribingAudio(true);
     try {
-      const res = await apiClient.transcribeAudio(file, providerSettings);
+      const res = await apiClient.transcribeAudio(file, providerSettings, {
+        diarize: audioDiarize,
+      });
       setPendingAudios((prev) => [
         ...prev,
         {
@@ -335,14 +339,30 @@ export default function App() {
           filename: res.filename,
           transcription: res.transcription,
           format: res.format,
+          diarized: Boolean(res.diarized),
+          speakers: res.speakers || [],
+          segments: res.segments || [],
         },
       ]);
-      notify('success', 'Qwen3-ASR 转写完成', res.transcription.slice(0, 60));
+      if (res.diarized) {
+        const spkCount = res.speakers?.length || 1;
+        notify(
+          'success',
+          '说话人分离转写完成',
+          `已识别 ${spkCount} 位说话人，可改名后提问或一键生成会议纪要`
+        );
+      } else {
+        notify('success', 'Qwen3-ASR 转写完成', res.transcription.slice(0, 60));
+      }
     } catch (err) {
       notify('error', '语音转写失败', err instanceof Error ? err.message : undefined);
     } finally {
       setIsTranscribingAudio(false);
     }
+  };
+
+  const handleUpdatePendingAudio = (id: string, patch: Partial<AudioAttachment>) => {
+    setPendingAudios((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)));
   };
 
   const handleUploadPdfToKb = async (
@@ -777,8 +797,8 @@ export default function App() {
                       {
                         icon: Mic,
                         color: 'text-purple-500 bg-purple-500/10',
-                        title: 'Qwen3-ASR 语音',
-                        desc: '实时录音与普粤混合转写',
+                        title: '智能语音与会议纪要',
+                        desc: 'Qwen3-ASR 普粤 + 说话人分离',
                       },
                     ].map((card) => (
                       <div
@@ -883,6 +903,10 @@ export default function App() {
             onRemoveAudio={(id) =>
               setPendingAudios((prev) => prev.filter((a) => a.id !== id))
             }
+            audioDiarize={audioDiarize}
+            onToggleAudioDiarize={() => setAudioDiarize((v) => !v)}
+            onUpdateAudio={handleUpdatePendingAudio}
+            onGenerateMeetingMinutes={() => void sendMessage(MEETING_MINUTES_PROMPT)}
           />
         </main>
       </div>

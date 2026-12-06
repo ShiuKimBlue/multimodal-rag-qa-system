@@ -42,11 +42,23 @@ export interface ImageAttachment {
   dataUrl: string;
 }
 
+export interface SpeakerSegment {
+  speaker_id: number;
+  speaker_label: string;
+  begin_ms: number;
+  end_ms: number;
+  text: string;
+}
+
 export interface AudioAttachment {
   id: string;
   filename: string;
   transcription: string;
   format: string;
+  diarized?: boolean;
+  speakers?: string[];
+  speakerNameMap?: Record<string, string>;
+  segments?: SpeakerSegment[];
 }
 
 export interface ChatMessage {

@@ -10,10 +10,18 @@ import {
   Paperclip,
   Radio,
   Send,
+  Sparkles,
   Square,
+  Users,
   X,
 } from 'lucide-react';
 import { AudioAttachment, ImageAttachment, PdfParserMode } from '../types';
+import {
+  formatDiarizedTranscript,
+  formatMsTimestamp,
+  getSpeakerBadgeStyle,
+  resolveSpeakerName,
+} from '../utils/audio';
 import { Button } from './ui/button';
 import { Progress } from './ui/progress';
 import { Textarea } from './ui/textarea';
@@ -47,6 +55,10 @@ interface ChatInputProps {
   onRemoveImage: (id: string) => void;
   pendingAudios: AudioAttachment[];
   onRemoveAudio: (id: string) => void;
+  audioDiarize: boolean;
+  onToggleAudioDiarize: () => void;
+  onUpdateAudio: (id: string, patch: Partial<AudioAttachment>) => void;
+  onGenerateMeetingMinutes: () => void;
 }
 
 function isLikelyTextOnlyModel(model: string): boolean {
@@ -85,6 +97,10 @@ export function ChatInput({
   onRemoveImage,
   pendingAudios,
   onRemoveAudio,
+  audioDiarize,
+  onToggleAudioDiarize,
+  onUpdateAudio,
+  onGenerateMeetingMinutes,
 }: ChatInputProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
@@ -223,7 +239,10 @@ export function ChatInput({
               <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-700 dark:text-red-300">
                 <div className="flex items-center gap-2">
                   <Radio className="w-4 h-4 animate-pulse text-red-500" />
-                  <span>正在录音（{recordSeconds}s）· 说完点击右侧停止即可送入 Qwen3-ASR 识别</span>
+                  <span>
+                    正在录音（{recordSeconds}s）· 说完点击右侧停止即可送入
+                    {audioDiarize ? ' Fun-ASR 说话人分离' : ' Qwen3-ASR 识别'}
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -247,7 +266,11 @@ export function ChatInput({
             >
               <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-purple-500/10 border border-purple-500/25 text-xs text-purple-700 dark:text-purple-300">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>正在通过 Qwen3-ASR 识别普通话 / 粤语语音...</span>
+                <span>
+                  {audioDiarize
+                    ? '正在通过 Fun-ASR 进行说话人分离转写（多人对话约需数秒）...'
+                    : '正在通过 Qwen3-ASR 识别普通话 / 粤语语音...'}
+                </span>
               </div>
             </motion.div>
           )}
@@ -315,30 +338,139 @@ export function ChatInput({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 4 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              className="flex gap-2 flex-wrap"
+              className="flex flex-col gap-2"
             >
-              {pendingAudios.map((audio) => (
-                <div
-                  key={audio.id}
-                  className="relative flex items-center gap-2 pl-2.5 pr-7 py-1.5 rounded-xl border border-border bg-card text-xs max-w-xs"
-                >
-                  <Mic className="w-3.5 h-3.5 text-purple-500 flex-shrink-0" />
-                  <div className="min-w-0">
-                    <div className="font-medium truncate">{audio.filename}</div>
-                    <div className="text-[11px] text-muted-foreground truncate">
-                      {audio.transcription}
+              {pendingAudios.map((audio) => {
+                if (audio.diarized && audio.segments && audio.segments.length > 0) {
+                  const uniqueSpeakers =
+                    audio.speakers && audio.speakers.length > 0
+                      ? audio.speakers
+                      : Array.from(new Set(audio.segments.map((s) => s.speaker_label)));
+
+                  return (
+                    <div
+                      key={audio.id}
+                      className="rounded-xl border border-purple-500/30 bg-purple-500/5 p-2.5 sm:p-3 text-xs space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Users className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 flex-shrink-0" />
+                          <span className="font-medium truncate max-w-[180px] sm:max-w-[260px]">
+                            {audio.filename}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/25 flex-shrink-0">
+                            {uniqueSpeakers.length} 位说话人 · {audio.segments.length} 段
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-shrink-0">
+                          <button
+                            type="button"
+                            onClick={onGenerateMeetingMinutes}
+                            disabled={isStreaming || isTranscribingAudio}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-medium transition-colors active:scale-95 disabled:opacity-50"
+                            title="直接基于该多说话人对话生成结构化会议纪要"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>生成会议纪要</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRemoveAudio(audio.id)}
+                            aria-label="移除音频"
+                            className="p-1 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-muted-foreground">参会人标注:</span>
+                        {uniqueSpeakers.map((spk, idx) => (
+                          <input
+                            key={spk}
+                            type="text"
+                            value={audio.speakerNameMap?.[spk] ?? spk}
+                            placeholder={spk}
+                            aria-label={`重命名 ${spk}`}
+                            onChange={(e) => {
+                              const nextMap = {
+                                ...(audio.speakerNameMap || {}),
+                                [spk]: e.target.value,
+                              };
+                              onUpdateAudio(audio.id, {
+                                speakerNameMap: nextMap,
+                                transcription: formatDiarizedTranscript(
+                                  audio.segments || [],
+                                  nextMap
+                                ),
+                              });
+                            }}
+                            onBlur={(e) => {
+                              const trimmed = e.target.value.trim();
+                              if (trimmed === e.target.value) return;
+                              const nextMap = {
+                                ...(audio.speakerNameMap || {}),
+                                [spk]: trimmed,
+                              };
+                              onUpdateAudio(audio.id, {
+                                speakerNameMap: nextMap,
+                                transcription: formatDiarizedTranscript(
+                                  audio.segments || [],
+                                  nextMap
+                                ),
+                              });
+                            }}
+                            title={`修改「${spk}」的显示名称（例如填参会人姓名）`}
+                            className={cn(
+                              'w-20 sm:w-24 px-2 py-0.5 rounded-md border text-[11px] font-medium outline-none focus:ring-2 focus:ring-purple-500/40',
+                              getSpeakerBadgeStyle(idx)
+                            )}
+                          />
+                        ))}
+                      </div>
+
+                      <div className="max-h-24 overflow-y-auto chat-scroll space-y-1 pr-1 text-[11px] text-foreground/90 leading-relaxed">
+                        {audio.segments.map((seg, i) => (
+                          <div key={`${seg.begin_ms}_${i}`} className="flex items-start gap-1.5">
+                            <span className="font-mono text-[10px] text-muted-foreground mt-0.5 flex-shrink-0">
+                              {formatMsTimestamp(seg.begin_ms)}
+                            </span>
+                            <span className="font-medium text-purple-700 dark:text-purple-300 flex-shrink-0">
+                              {resolveSpeakerName(seg.speaker_label, audio.speakerNameMap)}:
+                            </span>
+                            <span className="break-words">{seg.text}</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onRemoveAudio(audio.id)}
-                    aria-label="移除音频"
-                    className="absolute top-1.5 right-1.5 text-muted-foreground hover:text-destructive transition-colors"
+                  );
+                }
+
+                return (
+                  <div
+                    key={audio.id}
+                    className="relative flex items-center gap-2 pl-2.5 pr-7 py-1.5 rounded-xl border border-border bg-card text-xs max-w-xs"
                   >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
+                    <Mic className="w-3.5 h-3.5 text-purple-500 flex-shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-medium truncate">{audio.filename}</div>
+                      <div className="text-[11px] text-muted-foreground truncate">
+                        {audio.transcription}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveAudio(audio.id)}
+                      aria-label="移除音频"
+                      className="absolute top-1.5 right-1.5 text-muted-foreground hover:text-destructive transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
             </motion.div>
           )}
         </AnimatePresence>
@@ -462,6 +594,25 @@ export function ChatInput({
                   <Radio className={cn('w-4 h-4', isRecording && 'animate-pulse')} />
                 </Button>
               )}
+              <button
+                type="button"
+                onClick={onToggleAudioDiarize}
+                disabled={isStreaming || isTranscribingAudio || isRecording}
+                title={
+                  audioDiarize
+                    ? '已开启说话人分离（Fun-ASR，适合会议纪要与分角色提问）；点击切回 Qwen3-ASR 单人转写'
+                    : '开启说话人分离（Fun-ASR，按发言人分段，可一键生成会议纪要）'
+                }
+                className={cn(
+                  'inline-flex items-center gap-1 h-8 px-2 rounded-lg text-[11px] font-medium border transition-colors active:scale-95 disabled:opacity-50',
+                  audioDiarize
+                    ? 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/40'
+                    : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-accent/60'
+                )}
+              >
+                <Users className="w-3.5 h-3.5 flex-shrink-0" />
+                <span>分离说话人</span>
+              </button>
             </div>
 
             {isStreaming ? (

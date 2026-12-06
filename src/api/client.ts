@@ -4,6 +4,7 @@ import {
   KnowledgeBaseInfo,
   PdfParserMode,
   ReferenceItem,
+  SpeakerSegment,
   UserProviderSettings,
 } from '../types';
 
@@ -205,16 +206,30 @@ export const apiClient = {
   async transcribeAudio(
     file: File,
     settings?: UserProviderSettings,
-    signal?: AbortSignal
-  ): Promise<{ filename: string; transcription: string; model: string; format: string }> {
+    options?: { diarize?: boolean; speakerCount?: number; signal?: AbortSignal }
+  ): Promise<{
+    filename: string;
+    transcription: string;
+    model: string;
+    format: string;
+    diarized?: boolean;
+    speakers?: string[];
+    segments?: SpeakerSegment[];
+  }> {
     const formData = new FormData();
     formData.append('file', file);
+    if (options?.diarize) {
+      formData.append('diarize', 'true');
+      if (options.speakerCount && options.speakerCount >= 2) {
+        formData.append('speaker_count', String(options.speakerCount));
+      }
+    }
 
     const res = await fetch(`${API_BASE_URL}/api/audio/transcribe`, {
       method: 'POST',
       headers: buildProviderHeaders(settings),
       body: formData,
-      signal,
+      signal: options?.signal,
     });
 
     if (!res.ok) {

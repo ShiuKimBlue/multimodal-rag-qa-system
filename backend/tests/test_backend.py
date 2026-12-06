@@ -418,3 +418,271 @@ async def test_stream_rag_agent_response_with_tool_calling(tmp_path: Path, monke
     assert complete["references"][0]["id"] == 1
     assert "2026老旧小区加装电梯" in complete["references"][0]["source"]
 
+
+def test_speaker_diarization_pipeline_and_endpoint(tmp_path: Path, monkeypatch):
+    import main as backend_main
+    from services import rag_store as rag_store_mod
+
+    isolated_store = HybridRAGStore(db_path=str(tmp_path / "diarize_test.db"))
+    isolated_store.ensure_demo_seeded()
+    monkeypatch.setattr(backend_main, "rag_store", isolated_store)
+    monkeypatch.setattr(rag_store_mod, "rag_store", isolated_store)
+
+    oss_auth_leak: list[str] = []
+    json_auth_leak: list[str] = []
+    submitted_payloads: list[dict] = []
+
+    result_payload = {
+        "transcripts": [
+            {
+                "channel_id": 0,
+                "sentences": [
+                    {"speaker_id": 10, "begin_time": 1000, "end_time": 3500, "text": "大家好，"},
+                    {"speaker_id": 10, "begin_time": 4000, "end_time": 7000, "text": "今天核对加装预算。"},
+                    {"speaker_id": 20, "begin_time": 8000, "end_time": 12000, "text": "六层补贴上限是22万元。"},
+                ],
+            }
+        ]
+    }
+
+    class FakeAsrAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None, params=None, follow_redirects=False):
+            headers = headers or {}
+            if "/api/v1/uploads" in url:
+                assert params["action"] == "getPolicy"
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {
+                        "data": {
+                            "upload_host": "https://dashscope-temp-oss.example.com",
+                            "upload_dir": "dashscope-instant/demo/2026",
+                            "oss_access_key_id": "ak-demo",
+                            "signature": "sig-demo",
+                            "policy": "pol-demo",
+                            "x_oss_object_acl": "private",
+                            "x_oss_forbid_overwrite": "true",
+                        }
+                    },
+                )
+            if "/api/v1/tasks/task-asr-1" in url:
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {
+                        "output": {
+                            "task_status": "SUCCEEDED",
+                            "results": [
+                                {"transcription_url": "https://signed-oss.example.com/result.json"}
+                            ],
+                        }
+                    },
+                )
+            assert url == "https://signed-oss.example.com/result.json"
+            if "Authorization" in headers:
+                json_auth_leak.append(headers["Authorization"])
+            return SimpleNamespace(status_code=200, json=lambda: result_payload)
+
+        async def post(self, url, headers=None, json=None, files=None):
+            headers = headers or {}
+            if "dashscope-temp-oss.example.com" in url:
+                if "Authorization" in headers:
+                    oss_auth_leak.append(headers["Authorization"])
+                assert files and files[-1][0] == "file"
+                return SimpleNamespace(status_code=200, text="OK")
+            if "/api/v1/services/audio/asr/transcription" in url:
+                assert headers.get("X-DashScope-OssResourceResolve") == "enable"
+                assert headers.get("X-DashScope-Async") == "enable"
+                submitted_payloads.append(json)
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {"output": {"task_id": "task-asr-1"}},
+                )
+            raise AssertionError(f"Unexpected POST url: {url}")
+
+    client = TestClient(backend_main.app)
+    with patch("services.asr_service.httpx.AsyncClient", FakeAsrAsyncClient), patch(
+        "services.asr_service.asyncio.sleep", AsyncMock(return_value=None)
+    ):
+        res = client.post(
+            "/api/audio/transcribe",
+            headers={
+                "X-Asr-Api-Key": "sk-dash-test",
+                "X-Asr-Base-Url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                "X-Asr-Model": "qwen3-asr-flash",
+            },
+            data={"diarize": "true", "speaker_count": "2"},
+            files={"file": ("meeting.mp3", io.BytesIO(b"fake-audio-bytes"), "audio/mpeg")},
+        )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert oss_auth_leak == []
+    assert json_auth_leak == []
+    assert submitted_payloads[0]["model"] == "fun-asr"
+    assert submitted_payloads[0]["parameters"]["diarization_enabled"] is True
+    assert submitted_payloads[0]["parameters"]["speaker_count"] == 2
+    assert body["diarized"] is True
+    assert body["model"] == "fun-asr"
+    assert body["speakers"] == ["说话人 1", "说话人 2"]
+    assert len(body["segments"]) == 2
+    assert body["segments"][0]["speaker_label"] == "说话人 1"
+    assert "今天核对加装预算" in body["segments"][0]["text"]
+    assert body["segments"][1]["speaker_label"] == "说话人 2"
+    assert "[00:01 - 00:07] 说话人 1：" in body["transcription"]
+
+
+@pytest.mark.asyncio
+async def test_diarization_edge_cases_and_audio_rag_stream(tmp_path: Path, monkeypatch):
+    from services import agent_service as agent_mod
+    from services import asr_service as asr_mod
+    from services import rag_store as rag_store_mod
+    import main as backend_main
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+    from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+    from starlette.datastructures import Headers
+
+    # 1. Float/negative timestamps clamp cleanly to non-negative ms
+    segs, speakers, formatted = asr_mod._parse_diarized_transcript(
+        {
+            "transcripts": [
+                {
+                    "sentences": [
+                        {"speaker_id": "A", "begin_time": -500, "end_time": "1200.8", "text": "核对六层补贴。"},
+                    ]
+                }
+            ]
+        }
+    )
+    assert speakers == ["说话人 1"]
+    assert segs[0]["begin_ms"] == 0 and segs[0]["end_ms"] == 1200
+    assert "[00:00 - 00:01] 说话人 1：核对六层补贴。" == formatted
+
+    # 2. subtask_status=FAILED fails fast with RuntimeError instead of hanging until TimeoutError
+    class FailedSubtaskClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None, params=None, follow_redirects=False):
+            if "/api/v1/uploads" in url:
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: {
+                        "data": {
+                            "upload_host": "https://oss.example.com",
+                            "upload_dir": "dir/a",
+                            "oss_access_key_id": "ak",
+                            "signature": "sig",
+                            "policy": "pol",
+                        }
+                    },
+                )
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {
+                    "output": {
+                        "task_status": "SUCCEEDED",
+                        "results": [{"subtask_status": "FAILED", "message": "AUDIO_DECODE_ERROR"}],
+                    }
+                },
+            )
+
+        async def post(self, url, headers=None, json=None, files=None):
+            if "oss.example.com" in url:
+                return SimpleNamespace(status_code=200, text="OK")
+            return SimpleNamespace(status_code=200, json=lambda: {"output": {"task_id": "t-fail"}})
+
+    provider = resolve_provider_config(
+        Headers(
+            {
+                "x-llm-api-key": "sk-fake",
+                "x-llm-model": "fake-model",
+                "x-asr-api-key": "sk-asr-fake",
+                "x-asr-base-url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            }
+        )
+    )
+    with patch("services.asr_service.httpx.AsyncClient", FailedSubtaskClient):
+        with pytest.raises(RuntimeError, match="AUDIO_DECODE_ERROR"):
+            await asr_mod.transcribe_audio_with_diarization(b"bytes", "bad.mp3", provider)
+
+    # 3. Diarized audio transcript passed into agent triggers RAG + [1] citation
+    isolated_store = HybridRAGStore(db_path=str(tmp_path / "audio_rag.db"))
+    isolated_store.ensure_demo_seeded()
+    monkeypatch.setattr(backend_main, "rag_store", isolated_store)
+    monkeypatch.setattr(rag_store_mod, "rag_store", isolated_store)
+
+    class FakeAudioRagChatModel(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "fake-audio-rag"
+
+        def bind_tools(self, tools, **_kwargs):
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            has_tool_msg = any(isinstance(m, ToolMessage) for m in messages)
+            if not has_tool_msg:
+                msg = AIMessage(
+                    content="",
+                    tool_calls=[{"name": "retrieve_knowledge", "args": {"query": "22万元"}, "id": "c1"}],
+                )
+            else:
+                msg = AIMessage(content="张经理提到的补贴按现行政策上限为22万元[1]。")
+            return ChatResult(generations=[ChatGeneration(message=msg)])
+
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            has_tool_msg = any(isinstance(m, ToolMessage) for m in messages)
+            if not has_tool_msg:
+                yield ChatGenerationChunk(
+                    message=AIMessageChunk(
+                        content="",
+                        tool_call_chunks=[
+                            {"name": "retrieve_knowledge", "args": '{"query": "22万元"}', "id": "c1", "index": 0}
+                        ],
+                    )
+                )
+            else:
+                yield ChatGenerationChunk(
+                    message=AIMessageChunk(content="张经理提到的补贴按现行政策上限为22万元[1]。")
+                )
+
+    events = []
+    with patch("services.agent_service.ChatOpenAI", return_value=FakeAudioRagChatModel()):
+        async for evt in agent_mod.stream_rag_agent_response(
+            message="生成会议纪要并核对张经理说的补贴",
+            images=[],
+            audio_transcriptions=[
+                {"filename": "meeting.mp3", "transcription": "[00:01 - 00:05] 张经理：六层加装补贴上限是多少？"}
+            ],
+            history=[],
+            kb_id="elevator_demo",
+            top_k=3,
+            thread_id="thread-audio-rag",
+            provider=provider,
+            is_disconnected=AsyncMock(return_value=False),
+        ):
+            events.append(evt)
+
+    complete = events[-1]
+    assert complete["type"] == "message_complete"
+    assert "张经理提到的补贴按现行政策上限为22万元[1]" in complete["full_content"]
+    assert len(complete["references"]) == 1
+    assert complete["references"][0]["id"] == 1
+
+
+
