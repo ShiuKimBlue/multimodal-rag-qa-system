@@ -64,7 +64,7 @@ export const DEMO_PROMPTS: DemoPromptItem[] = [
     question: '2026年老旧小区既有多层住宅加装电梯的政府财政补贴标准、申报条件和审批牵头部门分别是什么？',
   },
   {
-    title: '井道与无机房参数',
+    title: '井道参数核实',
     tag: '技术规范',
     question: '我司 MR-1000 无机房加装专用梯对井道净尺寸、底坑深度和顶层高度的最低硬性要求是多少？',
   },

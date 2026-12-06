@@ -1,5 +1,4 @@
-import re
-from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List
+from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Tuple
 
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
@@ -26,35 +25,135 @@ SYSTEM_PROMPT = """你是一个严谨、专业的多模态 RAG 智能问答助�
    - 若知识库中未检索到相关信息，必须明确说明“当前知识库未收录该依据”，切勿臆测参数。"""
 
 
+class _CitationStreamNormalizer:
+    """将模型输出中的 [n] 按首次有效引用顺序连续重排为 [1], [2], [3]...（兼容流式分片与代码块）。"""
+
+    def __init__(self, retrieved_chunks: List[Dict[str, Any]]) -> None:
+        self.retrieved_chunks = retrieved_chunks
+        self.mapping: Dict[int, int] = {}
+        self.buffer: str = ""
+        self.in_fenced_code: bool = False
+
+    def _map_citation(self, orig_num: int) -> int | None:
+        if orig_num < 1 or orig_num > len(self.retrieved_chunks):
+            return None
+        if orig_num not in self.mapping:
+            self.mapping[orig_num] = len(self.mapping) + 1
+        return self.mapping[orig_num]
+
+    def feed(self, delta: str, *, flush: bool = False) -> str:
+        text = self.buffer + (delta or "")
+        self.buffer = ""
+        out: List[str] = []
+        i = 0
+        n = len(text)
+
+        while i < n:
+            if self.in_fenced_code:
+                fence_idx = text.find("```", i)
+                if fence_idx != -1:
+                    out.append(text[i : fence_idx + 3])
+                    self.in_fenced_code = False
+                    i = fence_idx + 3
+                    continue
+                if not flush and text.endswith(("``", "`")):
+                    hold = 2 if text.endswith("``") else 1
+                    out.append(text[i : n - hold])
+                    self.buffer = text[n - hold :]
+                else:
+                    out.append(text[i:])
+                break
+
+            fence_idx = text.find("```", i)
+            bracket_idx = text.find("[", i)
+
+            if fence_idx != -1 and (bracket_idx == -1 or fence_idx < bracket_idx):
+                out.append(text[i : fence_idx + 3])
+                self.in_fenced_code = True
+                i = fence_idx + 3
+                continue
+
+            if bracket_idx == -1:
+                if not flush and text.endswith(("``", "`")):
+                    hold = 2 if text.endswith("``") else 1
+                    if n - hold >= i:
+                        out.append(text[i : n - hold])
+                        self.buffer = text[n - hold :]
+                    else:
+                        self.buffer = text[i:]
+                else:
+                    out.append(text[i:])
+                break
+
+            if bracket_idx > i:
+                out.append(text[i:bracket_idx])
+
+            j = bracket_idx + 1
+            while j < n and text[j].isdigit():
+                j += 1
+
+            if j == n:
+                if not flush:
+                    self.buffer = text[bracket_idx:]
+                else:
+                    out.append(text[bracket_idx:])
+                break
+
+            if text[j] == "]" and j > bracket_idx + 1:
+                after = j + 1
+                if after == n and not flush:
+                    self.buffer = text[bracket_idx:]
+                    break
+                orig_num = int(text[bracket_idx + 1 : j])
+                is_markdown_link = after < n and text[after] == "("
+                mapped = None if is_markdown_link else self._map_citation(orig_num)
+                out.append(f"[{mapped}]" if mapped is not None else text[bracket_idx : j + 1])
+                i = j + 1
+                continue
+
+            out.append("[")
+            i = bracket_idx + 1
+
+        return "".join(out)
+
+    def flush(self) -> str:
+        return self.feed("", flush=True)
+
+    def build_references(self) -> List[Dict[str, Any]]:
+        references: List[Dict[str, Any]] = []
+        for orig_num, seq_num in self.mapping.items():
+            chunk = self.retrieved_chunks[orig_num - 1]
+            references.append(
+                {
+                    "id": seq_num,
+                    "text": chunk["text"],
+                    "source": chunk["source"],
+                    "page": chunk["page"],
+                    "chunk_id": chunk["chunk_id"],
+                    "score": chunk.get("score", 0.0),
+                    "parser": chunk.get("parser", "pymupdf"),
+                    "source_info": chunk["source_info"],
+                }
+            )
+        return references
+
+
+def normalize_citations_and_references(
+    content: str, retrieved_chunks: List[Dict[str, Any]]
+) -> Tuple[str, List[Dict[str, Any]]]:
+    """重排回答中的引用角标为连续 [1]..[k]，并生成对应的去重溯源列表。"""
+    if not content or not retrieved_chunks:
+        return content, []
+    normalizer = _CitationStreamNormalizer(retrieved_chunks)
+    normalized = normalizer.feed(content, flush=True)
+    return normalized, normalizer.build_references()
+
+
 def extract_references_from_content(
     content: str, retrieved_chunks: List[Dict[str, Any]]
 ) -> List[Dict[str, Any]]:
-    """从模型回答中按首次出现顺序提取有效 [n] 引用并去重（严格校验 1 <= n <= len）。"""
-    if not content or not retrieved_chunks:
-        return []
-
-    seen: set[int] = set()
-    references: List[Dict[str, Any]] = []
-    for match in re.findall(r"\[(\d+)\]", content):
-        ref_num = int(match)
-        if ref_num < 1 or ref_num > len(retrieved_chunks):
-            continue
-        if ref_num in seen:
-            continue
-        seen.add(ref_num)
-        chunk = retrieved_chunks[ref_num - 1]
-        references.append(
-            {
-                "id": ref_num,
-                "text": chunk["text"],
-                "source": chunk["source"],
-                "page": chunk["page"],
-                "chunk_id": chunk["chunk_id"],
-                "score": chunk.get("score", 0.0),
-                "parser": chunk.get("parser", "pymupdf"),
-                "source_info": chunk["source_info"],
-            }
-        )
+    """按首次出现顺序提取有效引用并连续编号为 1..k。"""
+    _, references = normalize_citations_and_references(content, retrieved_chunks)
     return references
 
 
@@ -239,6 +338,7 @@ async def stream_rag_agent_response(
 
     full_response = ""
     reasoning_notified = False
+    citation_normalizer = _CitationStreamNormalizer(retrieved_chunks)
 
     yield {"type": "status", "stage": "thinking", "message": "Agent 正在分析问题并按需检索知识库..."}
 
@@ -285,10 +385,17 @@ async def stream_rag_agent_response(
                         reasoning_notified = True
                         yield {"type": "status", "stage": "reasoning", "message": "模型正在深度推理中..."}
                 if delta:
-                    full_response += delta
-                    yield {"type": "content_delta", "content": delta}
+                    normalized_delta = citation_normalizer.feed(delta)
+                    if normalized_delta:
+                        full_response += normalized_delta
+                        yield {"type": "content_delta", "content": normalized_delta}
 
-        references = extract_references_from_content(full_response, retrieved_chunks)
+        tail_delta = citation_normalizer.flush()
+        if tail_delta:
+            full_response += tail_delta
+            yield {"type": "content_delta", "content": tail_delta}
+
+        references = citation_normalizer.build_references()
         yield {
             "type": "message_complete",
             "full_content": full_response,

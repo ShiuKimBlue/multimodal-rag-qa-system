@@ -17,8 +17,10 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from core.security import DemoRateLimiter, resolve_provider_config  # noqa: E402
 from services.agent_service import (  # noqa: E402
+    _CitationStreamNormalizer,
     build_langchain_messages,
     extract_references_from_content,
+    normalize_citations_and_references,
 )
 from services.pdf_parser import parse_pdf_document  # noqa: E402
 from services.rag_store import HybridRAGStore  # noqa: E402
@@ -40,12 +42,34 @@ def test_extract_references_dedup_and_bounds():
         {"text": "chunk 1", "source": "a.pdf", "page": 1, "chunk_id": 0, "source_info": "a.pdf · 第 1 页"},
         {"text": "chunk 2", "source": "a.pdf", "page": 2, "chunk_id": 1, "source_info": "a.pdf · 第 2 页"},
         {"text": "chunk 3", "source": "b.pdf", "page": 3, "chunk_id": 0, "source_info": "b.pdf · 第 3 页"},
+        {"text": "chunk 4", "source": "b.pdf", "page": 4, "chunk_id": 1, "source_info": "b.pdf · 第 4 页"},
     ]
-    # 故意乱序、重复、包含越界 [0] 和 [99]
-    refs = extract_references_from_content("结论如下[3]，补充[1]，再次引用[3]，非法[0]和[99]。", chunks)
-    assert [r["id"] for r in refs] == [3, 1]
-    assert refs[0]["page"] == 3
+    # 故意跳过 [2]、乱序引用 [4] 和 [1]、重复 [4]、越界 [0]/[99]、Markdown 链接及代码块
+    raw = (
+        "结论[4]，补充[1]，再次[4]，非法[0]和[99]，链接[3](https://example.com)。\n"
+        "```python\nval = arr[2]\n```"
+    )
+    normalized, refs = normalize_citations_and_references(raw, chunks)
+    assert "结论[1]，补充[2]，再次[1]，非法[0]和[99]，链接[3](https://example.com)。" in normalized
+    assert "val = arr[2]" in normalized
+    assert [r["id"] for r in refs] == [1, 2]
+    assert refs[0]["page"] == 4
     assert refs[1]["page"] == 1
+    assert extract_references_from_content("直接[3]再[1]", chunks)[0]["page"] == 3
+
+
+def test_citation_stream_normalizer_handles_split_tokens():
+    chunks = [
+        {"text": f"chunk {i}", "source": "doc.pdf", "page": i, "chunk_id": i, "source_info": f"doc.pdf · 第 {i} 页"}
+        for i in range(1, 6)
+    ]
+    normalizer = _CitationStreamNormalizer(chunks)
+    tokens = ["补贴上限 22 万元[", "1", "]。", "审批条件[4", "]", "，流程[5][3]", "。"]
+    streamed = "".join(normalizer.feed(tok) for tok in tokens) + normalizer.flush()
+    assert streamed == "补贴上限 22 万元[1]。审批条件[2]，流程[3][4]。"
+    refs = normalizer.build_references()
+    assert [r["id"] for r in refs] == [1, 2, 3, 4]
+    assert [r["page"] for r in refs] == [1, 4, 5, 3]
 
 
 def test_build_langchain_messages_no_text_duplication():

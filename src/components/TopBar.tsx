@@ -43,6 +43,7 @@ export function TopBar({
           variant="outline"
           size="sm"
           onClick={onOpenKnowledgeManager}
+          title="上传 PDF 或管理当前知识库文档"
           className="h-9 px-3 text-xs flex-shrink-0 active:scale-95 transition-transform"
         >
           文档管理
@@ -61,7 +62,7 @@ export function TopBar({
           size="icon"
           onClick={onOpenHelp}
           aria-label="使用指南"
-          title="使用指南"
+          title="点我查看应用指南"
           className="w-9 h-9 active:scale-95 transition-transform"
         >
           <HelpCircle className="w-4 h-4" />

@@ -21,6 +21,11 @@ export function Navbar({
   onOpenMobileMenu,
 }: NavbarProps) {
   const { theme, setTheme } = useTheme();
+  const isDark =
+    theme === 'dark' ||
+    (theme === 'system' &&
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches);
   const langchainLabel =
     health?.langchain_version && health.langchain_version !== 'unknown'
       ? `LangChain v${health.langchain_version}`
@@ -83,7 +88,7 @@ export function Navbar({
           title={
             health
               ? `存储: ${health.vector_backend} · LangChain v${health.langchain_version}（点击刷新）`
-              : '点击重新唤醒或检测后端'
+              : '后端小憩中，点我唤醒或刷新状态'
           }
           className={cn(
             'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border text-[11px] font-medium transition-all active:scale-95',
@@ -105,8 +110,8 @@ export function Navbar({
             href={GITHUB_REPO_URL}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="打开 GitHub 仓库"
-            title={GITHUB_REPO_URL}
+            aria-label="访问我的开源仓库"
+            title="访问我的开源仓库"
           >
             <Github className="w-4 h-4" />
             <span className="hidden sm:inline text-xs">GitHub</span>
@@ -116,8 +121,9 @@ export function Navbar({
         <Button
           variant="outline"
           size="icon"
-          onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          onClick={() => setTheme(isDark ? 'light' : 'dark')}
           aria-label="切换深浅色主题"
+          title={isDark ? '开灯' : '关灯'}
           className="w-8 h-8 relative active:scale-95 transition-transform"
         >
           <Sun className="h-4 w-4 rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />

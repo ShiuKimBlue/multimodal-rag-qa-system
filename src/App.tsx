@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
-import { BookOpen, FileText, Image as ImageIcon, Mic, Sparkles } from 'lucide-react';
+import { BookOpen, FileText, Image as ImageIcon, Layers, Mic } from 'lucide-react';
 import { apiClient } from './api/client';
 import { ChatInput } from './components/ChatInput';
 import { HelpDialog } from './components/HelpDialog';
@@ -598,7 +598,7 @@ export default function App() {
                   {/* 紧凑视觉焦点 Hero，保证手机首屏即可看见一键演示 */}
                   <div className="text-center space-y-2.5">
                     <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white mx-auto flex items-center justify-center shadow-lg">
-                      <Sparkles className="w-6 h-6 sm:w-7 sm:h-7" />
+                      <Layers className="w-6 h-6 sm:w-7 sm:h-7" />
                     </div>
                     <h2 className="text-xl sm:text-3xl font-semibold tracking-tight">
                       {APP_META.title}
