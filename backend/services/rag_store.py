@@ -19,7 +19,7 @@ from rank_bm25 import BM25Okapi
 
 from core.config import settings
 from core.security import ProviderConfig
-from services.demo_seed import DEMO_KB_DESCRIPTION, DEMO_KB_ID, DEMO_KB_NAME, get_demo_documents
+from services.demo_seed import DEMO_KB_IDS, get_demo_knowledge_bases
 from services.pdf_parser import ParsedDocument
 
 
@@ -128,73 +128,74 @@ class HybridRAGStore:
             conn.commit()
 
     def ensure_demo_seeded(self) -> None:
-        """首次启动或重置后自动装载脱敏电梯业务演示知识库。"""
+        """首次启动或升级后自动幂等装载所有预置演示知识库。"""
         with self._lock, self._connect() as conn:
-            existing = conn.execute(
-                "SELECT id FROM knowledge_bases WHERE id = ?", (DEMO_KB_ID,)
-            ).fetchone()
             now = _now_iso()
-            if not existing:
-                conn.execute(
-                    """
-                    INSERT INTO knowledge_bases (id, name, description, is_demo, created_at, updated_at)
-                    VALUES (?, ?, ?, 1, ?, ?)
-                    """,
-                    (DEMO_KB_ID, DEMO_KB_NAME, DEMO_KB_DESCRIPTION, now, now),
-                )
+            for kb_seed in get_demo_knowledge_bases():
+                kb_id = kb_seed["kb_id"]
+                existing = conn.execute(
+                    "SELECT id FROM knowledge_bases WHERE id = ?", (kb_id,)
+                ).fetchone()
+                if not existing:
+                    conn.execute(
+                        """
+                        INSERT INTO knowledge_bases (id, name, description, is_demo, created_at, updated_at)
+                        VALUES (?, ?, ?, 1, ?, ?)
+                        """,
+                        (kb_id, kb_seed["name"], kb_seed["description"], now, now),
+                    )
 
-            doc_count_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM documents WHERE kb_id = ?", (DEMO_KB_ID,)
-            ).fetchone()
-            if doc_count_row and doc_count_row["cnt"] > 0:
-                conn.commit()
-                return
+                doc_count_row = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM documents WHERE kb_id = ?", (kb_id,)
+                ).fetchone()
+                if doc_count_row and doc_count_row["cnt"] > 0:
+                    continue
 
-            for seed_doc in get_demo_documents():
-                doc_id = seed_doc["doc_id"]
-                filename = seed_doc["filename"]
-                parser_mode = seed_doc["parser_mode"]
-                pages = seed_doc["pages"]
-                chunk_rows: list[tuple] = []
-                seq = 0
-                for page in pages:
-                    splits = self._splitter.split_text(page["text"])
-                    for piece in splits:
-                        cleaned = piece.strip()
-                        if not cleaned:
-                            continue
-                        chunk_rows.append(
-                            (
-                                f"{doc_id}_{seq}",
-                                DEMO_KB_ID,
-                                doc_id,
-                                filename,
-                                int(page["page_number"]),
-                                seq,
-                                parser_mode,
-                                cleaned,
-                                None,
-                                now,
+                for seed_doc in kb_seed["documents"]:
+                    doc_id = seed_doc["doc_id"]
+                    filename = seed_doc["filename"]
+                    parser_mode = seed_doc["parser_mode"]
+                    pages = seed_doc["pages"]
+                    chunk_rows: list[tuple] = []
+                    seq = 0
+                    for page in pages:
+                        splits = self._splitter.split_text(page["text"])
+                        for piece in splits:
+                            cleaned = piece.strip()
+                            if not cleaned:
+                                continue
+                            chunk_rows.append(
+                                (
+                                    f"{doc_id}_{seq}",
+                                    kb_id,
+                                    doc_id,
+                                    filename,
+                                    int(page["page_number"]),
+                                    seq,
+                                    parser_mode,
+                                    cleaned,
+                                    None,
+                                    now,
+                                )
                             )
-                        )
-                        seq += 1
+                            seq += 1
 
-                conn.execute(
-                    """
-                    INSERT INTO documents (doc_id, kb_id, filename, parser_mode, page_count, chunk_count, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (doc_id, DEMO_KB_ID, filename, parser_mode, len(pages), len(chunk_rows), now),
-                )
-                conn.executemany(
-                    """
-                    INSERT INTO chunks (id, kb_id, doc_id, source, page_number, chunk_id, parser_mode, content, embedding_json, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    chunk_rows,
-                )
+                    conn.execute(
+                        """
+                        INSERT INTO documents (doc_id, kb_id, filename, parser_mode, page_count, chunk_count, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (doc_id, kb_id, filename, parser_mode, len(pages), len(chunk_rows), now),
+                    )
+                    conn.executemany(
+                        """
+                        INSERT INTO chunks (id, kb_id, doc_id, source, page_number, chunk_id, parser_mode, content, embedding_json, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        chunk_rows,
+                    )
+                logger.info(f"预置演示知识库 {kb_id} 初始化完成")
             conn.commit()
-            logger.info("预置演示知识库 elevator_demo 初始化完成")
 
     def list_knowledge_bases(self) -> List[Dict[str, Any]]:
         with self._lock, self._connect() as conn:
@@ -302,12 +303,16 @@ class HybridRAGStore:
 
     def delete_knowledge_base(self, kb_id: str) -> bool:
         """删除自定义知识库及其全部切片（保护内置演示库不被误删）。"""
-        if kb_id == DEMO_KB_ID:
+        if kb_id in DEMO_KB_IDS:
             raise ValueError("内置演示知识库不允许删除")
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT id FROM knowledge_bases WHERE id = ?", (kb_id,)).fetchone()
+            row = conn.execute(
+                "SELECT id, is_demo FROM knowledge_bases WHERE id = ?", (kb_id,)
+            ).fetchone()
             if not row:
                 return False
+            if row["is_demo"]:
+                raise ValueError("内置演示知识库不允许删除")
             conn.execute("DELETE FROM chunks WHERE kb_id = ?", (kb_id,))
             conn.execute("DELETE FROM documents WHERE kb_id = ?", (kb_id,))
             conn.execute("DELETE FROM knowledge_bases WHERE id = ?", (kb_id,))

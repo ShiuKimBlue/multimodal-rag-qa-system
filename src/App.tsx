@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MotionConfig } from 'framer-motion';
-import { BookOpen, FileText, Image as ImageIcon, Layers, Mic } from 'lucide-react';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import { BookOpen, ChevronDown, FileText, Image as ImageIcon, Layers, Mic, Sparkles } from 'lucide-react';
 import { apiClient } from './api/client';
 import { ChatInput } from './components/ChatInput';
 import { HelpDialog } from './components/HelpDialog';
@@ -15,7 +15,7 @@ import { ToastNotice } from './components/ToastNotice';
 import { TopBar } from './components/TopBar';
 import { Badge } from './components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './components/ui/dialog';
-import { APP_META, DEFAULT_PROVIDER_SETTINGS, DEMO_PROMPTS } from './config/site';
+import { APP_META, DEFAULT_PROVIDER_SETTINGS, DEMO_KB_GROUPS } from './config/site';
 import { MEETING_MINUTES_PROMPT } from './utils/audio';
 import {
   AudioAttachment,
@@ -136,6 +136,14 @@ export default function App() {
       chunk_count: 24,
       is_demo: true,
     },
+    {
+      id: 'apparel_aigc_demo',
+      name: '服装电商AIGC中台演示库',
+      description: '服饰抖音爆文与违禁词、ComfyUI私有化算力成本、跨部门工作流PRD规范',
+      doc_count: 3,
+      chunk_count: 9,
+      is_demo: true,
+    },
   ]);
   const [selectedKbId, setSelectedKbId] = useState<string>(
     activeConversation?.kbId || APP_META.defaultKbId
@@ -160,6 +168,7 @@ export default function App() {
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [demoExpanded, setDemoExpanded] = useState(false);
   const [kbDialogOpen, setKbDialogOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -543,7 +552,7 @@ export default function App() {
     }
   };
 
-  const sendMessage = async (overrideText?: string) => {
+  const sendMessage = async (overrideText?: string, overrideKbId?: string) => {
     const text = (overrideText ?? inputValue).trim();
     const targetConvId = activeConversation.id;
     if (
@@ -554,7 +563,10 @@ export default function App() {
       return;
     }
 
-    const targetKbId = selectedKbId;
+    const targetKbId = overrideKbId || selectedKbId;
+    if (overrideKbId && overrideKbId !== selectedKbId) {
+      setSelectedKbId(overrideKbId);
+    }
     const targetModel = effectiveLlmModel;
     const targetSettings: UserProviderSettings = { ...providerSettings, llmModel: targetModel };
 
@@ -820,38 +832,82 @@ export default function App() {
                     ))}
                   </div>
 
-                  {/* 一键演示问题区 */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 px-0.5">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        演示体验 · 点击问题立即触发 RAG 检索与溯源
-                      </span>
-                      <Badge variant="outline" className="text-[11px] flex-shrink-0">
-                        {knowledgeBases.find((k) => k.id === selectedKbId)?.name || selectedKbId}
-                      </Badge>
+                  {/* 可折叠演示体验区（Hero 页默认收起，保持页面整洁） */}
+                  <div className="space-y-3">
+                    <div className="flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setDemoExpanded((prev) => !prev)}
+                        aria-expanded={demoExpanded}
+                        title="点击问题立即触发 RAG 检索与溯源"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-border bg-card/85 hover:bg-accent/70 hover:border-blue-500/40 text-xs sm:text-sm font-medium text-foreground shadow-sm transition-all active:scale-95"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
+                        <span>演示体验</span>
+                        <span className="text-[11px] text-muted-foreground">
+                          ({DEMO_KB_GROUPS.length} 个业务库)
+                        </span>
+                        <ChevronDown
+                          className={`w-4 h-4 text-muted-foreground transition-transform duration-200 ${
+                            demoExpanded ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      {DEMO_PROMPTS.map((item) => (
-                        <button
-                          key={item.title}
-                          type="button"
-                          onClick={() => void sendMessage(item.question)}
-                          className="p-3.5 rounded-2xl border border-border bg-card/85 hover:bg-accent/70 hover:border-blue-500/40 text-left transition-all active:scale-[0.98] shadow-sm"
+
+                    <AnimatePresence initial={false}>
+                      {demoExpanded && (
+                        <motion.div
+                          key="demo-kb-groups"
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                          className="overflow-hidden"
                         >
-                          <div className="flex items-center justify-between gap-2 mb-1.5">
-                            <span className="text-xs font-semibold text-foreground">
-                              {item.title}
-                            </span>
-                            <Badge variant="secondary" className="text-[10px]">
-                              {item.tag}
-                            </Badge>
+                          <div className="pt-2 space-y-5">
+                            {DEMO_KB_GROUPS.map((group) => {
+                              const liveKb = knowledgeBases.find((k) => k.id === group.kbId);
+                              return (
+                                <div key={group.kbId} className="space-y-2.5">
+                                  <div className="flex items-center justify-between gap-2 px-0.5">
+                                    <span className="text-xs font-medium text-muted-foreground">
+                                      {liveKb?.name || group.kbName}
+                                    </span>
+                                    <Badge variant="outline" className="text-[11px] flex-shrink-0">
+                                      {group.badgeLabel}
+                                      {liveKb ? ` · ${liveKb.doc_count}文档` : ''}
+                                    </Badge>
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                    {group.prompts.map((item) => (
+                                      <button
+                                        key={`${group.kbId}_${item.title}`}
+                                        type="button"
+                                        onClick={() => void sendMessage(item.question, group.kbId)}
+                                        className="p-3.5 rounded-2xl border border-border bg-card/85 hover:bg-accent/70 hover:border-blue-500/40 text-left transition-all active:scale-[0.98] shadow-sm"
+                                      >
+                                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                                          <span className="text-xs font-semibold text-foreground">
+                                            {item.title}
+                                          </span>
+                                          <Badge variant="secondary" className="text-[10px]">
+                                            {item.tag}
+                                          </Badge>
+                                        </div>
+                                        <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed">
+                                          {item.question}
+                                        </p>
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
-                          <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed">
-                            {item.question}
-                          </p>
-                        </button>
-                      ))}
-                    </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 </div>
               ) : (

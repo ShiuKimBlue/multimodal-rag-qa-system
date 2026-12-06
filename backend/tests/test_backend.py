@@ -136,11 +136,30 @@ async def test_pymupdf_and_hybrid_rag_store(tmp_path: Path):
     store.ensure_demo_seeded()
     kbs = store.list_knowledge_bases()
     assert any(kb["id"] == "elevator_demo" and kb["doc_count"] == 3 for kb in kbs)
+    assert any(kb["id"] == "apparel_aigc_demo" and kb["doc_count"] == 3 for kb in kbs)
 
     # 验证混合关键词检索（MR-1000 应命中 MR-1000 技术规范）
     hits = await store.search("elevator_demo", "MR-1000 最低极限底坑深度是多少", top_k=3)
     assert len(hits) >= 1
     assert any("950mm" in h["text"] for h in hits)
+
+    # 验证服装电商 AIGC 中台演示库检索精准度（算力成本 & 违禁词规范）
+    apparel_hits = await store.search(
+        "apparel_aigc_demo", "RTX 4090 私有化 ComfyUI 单张推理成本与盈亏平衡点", top_k=3
+    )
+    assert len(apparel_hits) >= 1
+    assert any("0.015" in h["text"] and h["page"] == 2 for h in apparel_hits)
+
+    # 模拟旧版数据库升级：仅保留 elevator_demo 时再次调用 ensure_demo_seeded 应幂等补齐新库且不重复插入旧库
+    with store._connect() as conn:
+        conn.execute("DELETE FROM chunks WHERE kb_id = ?", ("apparel_aigc_demo",))
+        conn.execute("DELETE FROM documents WHERE kb_id = ?", ("apparel_aigc_demo",))
+        conn.execute("DELETE FROM knowledge_bases WHERE id = ?", ("apparel_aigc_demo",))
+        conn.commit()
+    store.ensure_demo_seeded()
+    reseeded_kbs = {kb["id"]: kb for kb in store.list_knowledge_bases()}
+    assert reseeded_kbs["elevator_demo"]["doc_count"] == 3
+    assert reseeded_kbs["apparel_aigc_demo"]["doc_count"] == 3
 
     # 上传新文档到自定义知识库并验证页码保留
     store.create_knowledge_base(name="测试库", kb_id="custom_kb")
@@ -153,6 +172,8 @@ async def test_pymupdf_and_hybrid_rag_store(tmp_path: Path):
     assert store.list_documents("custom_kb") == []
     with pytest.raises(ValueError):
         store.delete_knowledge_base("elevator_demo")
+    with pytest.raises(ValueError):
+        store.delete_knowledge_base("apparel_aigc_demo")
     assert store.delete_knowledge_base("custom_kb") is True
 
 
