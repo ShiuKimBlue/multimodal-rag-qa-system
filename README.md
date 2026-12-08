@@ -10,8 +10,8 @@
 <em>Upload PDFs, images, and meeting audio. Every answer links straight back to its source page.</em><br />
 <em>结合文档知识库、视觉图像与会议语音进行问答，回答自带页码角标与原文溯源。</em>
 
-If this project saved you time writing boilerplate, leave a ⭐, then open the **[Live Demo](https://multimodal-rag-qa-system.vercel.app/)**.  
-如果这个项目帮你省了糊代码的时间，下滑前顺手点个 ⭐，再打开 **[在线体验](https://multimodal-rag-qa-system.vercel.app/)** 实测一下叭。
+If this project saved you time writing boilerplate, leave a ⭐, then open the **[Live Demo](https://multimodal-rag-qa-system.pages.dev)**.  
+如果这个项目帮你省了糊代码的时间，下滑前顺手点个 ⭐，再打开 **[在线体验](https://multimodal-rag-qa-system.pages.dev)** 实测一下叭。
 
 </div>
 
@@ -85,7 +85,6 @@ Built around one clean, persistent pipeline without heavy local ML dependencies 
 │   └── components/              # Responsive UI components · 响应式前端组件
 ├── demo.png                     # UI preview screenshot · 主界面预览图
 ├── render.yaml                  # Render backend deployment config · Render 部署配置
-├── vercel.json                  # Vercel frontend build & rewrite config · Vercel 部署配置
 ├── .env.example                 # Backend environment template · 后端环境变量模板
 └── .env.frontend.example        # Frontend environment template · 前端环境变量模板
 ```
@@ -147,7 +146,7 @@ npx tsc --noEmit && npm run build
 > 把仓库交给 AI Agent 自动部署时，按以下确定性配置执行即可：
 
 <details>
-<summary><b>Click to expand Render + Vercel deployment checklist / 展开 Render + Vercel 部署配置清单</b></summary>
+<summary><b>Click to expand Render + Cloudflare Pages deployment checklist / 展开 Render + Cloudflare Pages 部署配置清单</b></summary>
 
 1. **Backend on Render (`render.yaml`)**:
    - Runtime: Python `3.12.13`, `rootDir`: `backend`
@@ -155,14 +154,14 @@ npx tsc --noEmit && npm run build
    - Start command: `uvicorn main:app --host 0.0.0.0 --port $PORT`
    - Health check path: `/` or `/api/health` (returns HTTP `200` with `status: "ok"`)
    - Environment variables:
-     - `ALLOWED_ORIGINS`: exact frontend origin(s), comma-separated without trailing slash (e.g. `https://multimodal-rag-qa-system.vercel.app,http://localhost:5173`)
-     - `ALLOWED_ORIGIN_REGEX`: optional regex for preview deployments
+     - `ALLOWED_ORIGINS`: exact frontend origin(s), comma-separated without trailing slash (e.g. `https://multimodal-rag-qa-system.pages.dev,http://localhost:5173`)
+     - `ALLOWED_ORIGIN_REGEX`: optional regex for preview deployments (e.g. `^https://([a-z0-9-]+\.)?multimodal-rag-qa-system\.pages\.dev$`)
      - Optional default keys: `LLM_API_KEY`, `LLM_BASE_URL`, `DEFAULT_MODEL`, `EMBEDDING_API_KEY`, `ASR_API_KEY`, `MINERU_API_KEY`
      - Optional persistent cloud vector store: `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION`
      - Optional rate guard & tracing: `DEMO_RATE_LIMIT_PER_MINUTE=12`, `DEMO_DAILY_REQUEST_CAP=200`, `LANGSMITH_TRACING=false`
-2. **Frontend on Vercel (`vercel.json`)**:
-   - Framework: `vite`, Build Command: `npm run build`, Output Directory: `dist`, Root Directory: `.`
-   - Environment variables:
+2. **Frontend on Cloudflare Pages**:
+   - Connect GitHub repo, Build Command: `npm run build`, Build Output Directory: `dist`, Root Directory: `.`, `NODE_VERSION`: `20` (SPA fallback works automatically without `404.html`)
+   - Environment variables (Production & Preview):
      - `VITE_API_BASE_URL`: deployed Render backend HTTPS URL without trailing slash
      - `VITE_GITHUB_REPO_URL`: optional GitHub repository override
 3. **Post-deploy sanity checks**:

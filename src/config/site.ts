@@ -1,6 +1,6 @@
 import { ProviderPreset, UserProviderSettings } from '../types';
 
-// GitHub 仓库地址（支持通过 Vercel 环境变量 VITE_GITHUB_REPO_URL 覆盖）
+// GitHub 仓库地址（支持通过前端环境变量 VITE_GITHUB_REPO_URL 覆盖）
 export const GITHUB_REPO_URL =
   import.meta.env.VITE_GITHUB_REPO_URL ||
   'https://github.com/ShiuKimBlue/multimodal-rag-qa-system';
