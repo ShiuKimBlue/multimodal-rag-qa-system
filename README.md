@@ -2,8 +2,8 @@
 
 <h1>Multimodal RAG QA System<br />多模态RAG智能问答系统</h1>
 
-<em>A compact full-stack system connecting enterprise documents, visual QA, and diarized meeting audio with traceable page citations.</em><br />
-<em>面向企业文档、视觉图像与会议语音的轻量多模态问答系统，让每次回答都有页码可查。</em>
+<em>A traceable multimodal RAG system supporting joint retrieval across documents, images, and audio.</em><br />
+<em>可溯源的多模态RAG系统，支持文档、图像、语音联合检索。</em>
 
 ![](./demo.png)
 

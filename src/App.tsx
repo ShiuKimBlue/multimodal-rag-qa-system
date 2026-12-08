@@ -802,7 +802,7 @@ export default function App() {
                       {APP_META.title}
                     </h2>
                     <p className="text-xs sm:text-sm text-muted-foreground max-w-xl mx-auto leading-relaxed">
-                      支持文档、图片与普粤语音联合检索，回答句句可溯源至原始页码。
+                      可溯源的多模态RAG系统，支持文档、图像、语音联合检索。
                     </p>
                   </div>
 
