@@ -102,9 +102,9 @@ export function Navbar({
 
         <Button
           variant="outline"
-          size="sm"
+          size="icon"
           asChild
-          className="h-8 px-2 sm:px-2.5 gap-1.5 active:scale-95 transition-transform"
+          className="w-8 h-8 sm:w-auto sm:px-2.5 sm:gap-1.5 active:scale-95 transition-transform"
         >
           <a
             href={GITHUB_REPO_URL}
