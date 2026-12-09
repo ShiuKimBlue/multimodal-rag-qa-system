@@ -11,6 +11,8 @@ interface NavbarProps {
   healthError: boolean;
   onRetryHealth: () => void;
   onOpenMobileMenu: () => void;
+  tourStatusStepActive?: boolean;
+  onTourStatusAdvance?: () => void;
 }
 
 export function Navbar({
@@ -19,6 +21,8 @@ export function Navbar({
   healthError,
   onRetryHealth,
   onOpenMobileMenu,
+  tourStatusStepActive = false,
+  onTourStatusAdvance,
 }: NavbarProps) {
   const { theme, setTheme } = useTheme();
   const isDark =
@@ -83,9 +87,14 @@ export function Navbar({
           type="button"
           data-tour="status"
           onClick={() => {
+            if (tourStatusStepActive) {
+              if (healthError && !healthLoading) onRetryHealth();
+              onTourStatusAdvance?.();
+              return;
+            }
             if (healthError || !healthLoading) onRetryHealth();
           }}
-          disabled={healthLoading}
+          disabled={healthLoading && !tourStatusStepActive}
           title={
             health
               ? `存储: ${health.vector_backend} · LangChain v${health.langchain_version}（点击刷新）`

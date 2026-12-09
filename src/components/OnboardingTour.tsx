@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ChevronLeft, ChevronRight, MousePointerClick, X } from 'lucide-react';
-import { Button } from './ui/button';
+import { MousePointerClick, X } from 'lucide-react';
 import { cn } from './ui/utils';
 
 export interface TourStep {
@@ -11,6 +10,7 @@ export interface TourStep {
   title: string;
   description: string;
   interactiveHint?: string;
+  allowCardClickAdvance?: boolean;
   placement?: 'top' | 'bottom' | 'auto';
   padding?: number;
 }
@@ -80,8 +80,8 @@ function measureTourLayout(
 }
 
 /**
- * 分段式聚光灯新手引导组件。
- * 通过 SVG Mask 镂空 + 4 块四周点击遮罩保留高亮目标的原生可点击性，并保持视口尺寸与目标框原子同步。
+ * 极简无翻页按钮分段聚光引导组件。
+ * 去除「上一步/下一步」，高亮区域透传原生点击以自然推进；认知型步骤支持轻触气泡卡片直接继续。
  */
 export function OnboardingTour({
   open,
@@ -95,7 +95,7 @@ export function OnboardingTour({
   const cardRef = useRef<HTMLDivElement>(null);
 
   const [tourLayout, setTourLayout] = useState<TourLayout | null>(null);
-  const [cardSize, setCardSize] = useState({ width: 316, height: 210 });
+  const [cardSize, setCardSize] = useState({ width: 312, height: 150 });
 
   const currentStep = steps[stepIndex];
   const isFirst = stepIndex === 0;
@@ -107,7 +107,6 @@ export function OnboardingTour({
     if (layout) {
       setTourLayout(layout);
     } else {
-      // 目标短暂挂载动画期间至少保持视口尺寸最新，防止跨断点缩放卡片越界
       setTourLayout((prev) =>
         prev
           ? { ...prev, vw: window.innerWidth, vh: window.innerHeight }
@@ -116,7 +115,6 @@ export function OnboardingTour({
     }
   }, [open, currentStep]);
 
-  // 首次打开或切步时在绘制前同步测量目标位置，消除从视口中心闪跳的问题
   useLayoutEffect(() => {
     if (!open || !currentStep) {
       setTourLayout(null);
@@ -125,7 +123,6 @@ export function OnboardingTour({
     syncMeasurement();
   }, [open, currentStep, syncMeasurement]);
 
-  // 持续追踪高度展开/滚动/窗口缩放（约 460ms 帧循环 + ResizeObserver）
   useEffect(() => {
     if (!open || !currentStep) return;
 
@@ -174,7 +171,6 @@ export function OnboardingTour({
     };
   }, [open, currentStep, prefersReducedMotion, syncMeasurement]);
 
-  // 动态测量引导卡片实际宽高用于精准避让
   useLayoutEffect(() => {
     if (!open || !tourLayout || !cardRef.current) return;
     const observer = new ResizeObserver((entries) => {
@@ -189,7 +185,6 @@ export function OnboardingTour({
     return () => observer.disconnect();
   }, [open, stepIndex, tourLayout]);
 
-  // 键盘导航与 Esc 退出
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -220,10 +215,9 @@ export function OnboardingTour({
   const holeRight = hole.left + hole.width;
   const holeBottom = hole.top + hole.height;
 
-  // 计算引导卡片位置：优先避开遮挡，水平居中对齐高亮目标且严格钳位在 [12, vw - width - 12]
-  const maxCardWidth = Math.min(316, vw - 24);
+  const maxCardWidth = Math.min(312, vw - 24);
   const actualCardWidth = Math.min(cardSize.width || maxCardWidth, maxCardWidth);
-  const actualCardHeight = cardSize.height || 210;
+  const actualCardHeight = cardSize.height || 150;
   const gap = 14;
 
   const spaceBelow = vh - holeBottom - 12;
@@ -249,6 +243,8 @@ export function OnboardingTour({
   const springTransition = prefersReducedMotion
     ? { duration: 0.16 }
     : { type: 'spring' as const, bounce: 0, duration: 0.34 };
+
+  const canAdvanceByCard = Boolean(currentStep?.allowCardClickAdvance && !isLast);
 
   return createPortal(
     <AnimatePresence>
@@ -292,7 +288,7 @@ export function OnboardingTour({
             aria-hidden="true"
           />
 
-          {/* SVG 镂空遮罩：高亮框坐标弹簧平滑过渡 */}
+          {/* SVG 镂空遮罩 */}
           <svg
             className="fixed inset-0 w-full h-full pointer-events-none"
             width={vw}
@@ -341,7 +337,7 @@ export function OnboardingTour({
             className="fixed pointer-events-none border-2 border-blue-500/90 shadow-[0_0_0_4px_rgba(59,130,246,0.2)]"
           />
 
-          {/* 引导说明浮动气泡卡片 */}
+          {/* 极简浮动气泡卡片（无上一步/下一步按钮） */}
           <motion.div
             ref={cardRef}
             role="dialog"
@@ -350,8 +346,16 @@ export function OnboardingTour({
             animate={{ opacity: 1, scale: 1, x: cardLeft, y: cardTop }}
             exit={{ opacity: 0, scale: 0.96 }}
             transition={springTransition}
+            onClick={() => {
+              if (canAdvanceByCard) {
+                onStepChange(stepIndex + 1);
+              }
+            }}
             style={{ width: maxCardWidth, left: 0, top: 0 }}
-            className="fixed z-[61] pointer-events-auto rounded-2xl border border-border/80 bg-popover/95 backdrop-blur-xl text-popover-foreground shadow-2xl p-4"
+            className={cn(
+              'fixed z-[61] pointer-events-auto rounded-2xl border border-border/80 bg-popover/95 backdrop-blur-xl text-popover-foreground shadow-2xl p-3.5 transition-transform',
+              canAdvanceByCard && 'cursor-pointer active:scale-[0.985]'
+            )}
           >
             {/* 指向锚点的小菱形指示器 */}
             <span
@@ -365,7 +369,7 @@ export function OnboardingTour({
               )}
             />
 
-            <div className="flex items-start justify-between gap-2 mb-2">
+            <div className="flex items-start justify-between gap-2 mb-1.5">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-600/12 text-blue-600 dark:text-blue-400 border border-blue-500/25 flex-shrink-0">
                   {stepIndex + 1} / {steps.length}
@@ -376,7 +380,10 @@ export function OnboardingTour({
               </div>
               <button
                 type="button"
-                onClick={() => onClose('skip')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose('skip');
+                }}
                 aria-label="跳过功能引导"
                 title="跳过引导"
                 className="w-6 h-6 -mr-1 -mt-0.5 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring flex-shrink-0"
@@ -389,67 +396,30 @@ export function OnboardingTour({
               {currentStep.description}
             </p>
 
-            {currentStep.interactiveHint && (
-              <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-500/10 border border-blue-500/20 text-[11px] text-blue-700 dark:text-blue-300">
-                <MousePointerClick className="w-3.5 h-3.5 flex-shrink-0" />
-                <span>{currentStep.interactiveHint}</span>
-              </div>
-            )}
+            <div className="mt-2.5 flex items-center justify-between gap-2">
+              {currentStep.interactiveHint ? (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-500/10 border border-blue-500/20 text-[11px] text-blue-700 dark:text-blue-300">
+                  <MousePointerClick className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span>{currentStep.interactiveHint}</span>
+                </div>
+              ) : (
+                <span />
+              )}
 
-            <div className="mt-4 pt-3 border-t border-border/60 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5" aria-hidden="true">
+              <div className="flex items-center gap-1 flex-shrink-0" aria-hidden="true">
                 {steps.map((s, idx) => (
-                  <button
+                  <span
                     key={s.id}
-                    type="button"
-                    tabIndex={-1}
-                    onClick={() => onStepChange(idx)}
                     className={cn(
                       'h-1.5 rounded-full transition-all',
                       idx === stepIndex
-                        ? 'w-4 bg-blue-600 dark:bg-blue-500'
-                        : 'w-1.5 bg-muted-foreground/30 hover:bg-muted-foreground/50'
+                        ? 'w-3.5 bg-blue-600 dark:bg-blue-500'
+                        : idx < stepIndex
+                          ? 'w-1.5 bg-blue-500/45'
+                          : 'w-1.5 bg-muted-foreground/30'
                     )}
                   />
                 ))}
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                {!isFirst ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onStepChange(stepIndex - 1)}
-                    className="h-7 px-2 text-xs"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 mr-0.5" />
-                    上一步
-                  </Button>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onClose('skip')}
-                    className="h-7 px-2 text-xs text-muted-foreground"
-                  >
-                    跳过
-                  </Button>
-                )}
-
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => {
-                    if (isLast) onClose('complete');
-                    else onStepChange(stepIndex + 1);
-                  }}
-                  className="h-7 px-3 text-xs bg-blue-600 hover:bg-blue-700 text-white active:scale-95 transition-transform"
-                >
-                  {isLast ? '完成体验' : '下一步'}
-                  {!isLast && <ChevronRight className="w-3.5 h-3.5 ml-0.5" />}
-                </Button>
               </div>
             </div>
           </motion.div>

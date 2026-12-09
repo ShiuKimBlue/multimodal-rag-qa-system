@@ -44,16 +44,20 @@ const ONBOARDING_STEPS: TourStep[] = [
     target: 'status',
     title: '后端状态灯',
     description:
-      '绿色「演示在线」即可直接提问；若显示「唤醒中」请稍等约 15–30 秒，离线时点一下即可重连免费云端服务。',
+      '绿灯「演示在线」即可提问；若显示「唤醒中」请稍等数秒，离线时点此即可重连免费云端服务。',
+    interactiveHint: '点一下状态灯，或轻触本卡片继续',
+    allowCardClickAdvance: true,
     placement: 'bottom',
     padding: 6,
   },
   {
     id: 'kb-select',
     target: 'kb-select',
-    title: '选择与管理知识库',
+    title: '选择业务知识库',
     description:
-      '点击这里切换预置业务演示库；也可点击右侧「文档管理」新建库并上传自己的 PDF 切分持久化入库。',
+      '点此切换预置演示库；右侧「文档管理」支持新建库并上传你的 PDF 持久化入库。',
+    interactiveHint: '点下拉框挑选知识库，或轻触本卡片继续',
+    allowCardClickAdvance: true,
     placement: 'bottom',
     padding: 6,
   },
@@ -62,7 +66,9 @@ const ONBOARDING_STEPS: TourStep[] = [
     target: 'model-pill',
     title: '切换模型与 PDF 解析引擎',
     description:
-      '默认已接入美团龙猫（LongCat-2.5）演示额度，点击可切换模型或填入自有 Key；右侧支持切换 PyMuPDF 秒读或 MinerU v4 OCR。',
+      '左侧默认美团龙猫（LongCat-2.5）演示额度，可改模型或填自有 Key；右侧切换 PyMuPDF 秒读与 MinerU v4 OCR。',
+    interactiveHint: '点此排按钮体验，或轻触本卡片继续',
+    allowCardClickAdvance: true,
     placement: 'top',
     padding: 6,
   },
@@ -70,18 +76,20 @@ const ONBOARDING_STEPS: TourStep[] = [
     id: 'hero-logo',
     target: 'hero-logo',
     title: '点亮图标展开演示库',
-    description: '点击这颗中央图标，即可展开内置的多场景示例问题卡片。',
-    interactiveHint: '可直接点击上方图标展开，或点「下一步」自动展开',
+    description: '点一下这颗中央图标，展开内置的多业务问答示例卡片。',
+    interactiveHint: '点击上方发光图标继续',
+    allowCardClickAdvance: false,
     placement: 'bottom',
     padding: 8,
   },
   {
     id: 'demo-card',
     target: 'demo-card',
-    title: '一键体验溯源问答',
+    title: '一键发起溯源问答',
     description:
-      '点击任意卡片即可自动检索并回答，回答中的 [1] 角标可点开核对原文件正文与精确页码。',
-    interactiveHint: '点一下高亮卡片立即发送演示提问',
+      '点击下方任意示例卡片即可自动检索知识库并附带 [1] 精确页码角标。',
+    interactiveHint: '点击高亮卡片立即提问体验',
+    allowCardClickAdvance: false,
     placement: 'auto',
     padding: 6,
   },
@@ -306,6 +314,24 @@ export default function App() {
   };
 
   const handleChangePdfParserMode = (mode: PdfParserMode) => {
+    const isTourModelStep =
+      tourOpen && ONBOARDING_STEPS[tourStepIndex]?.id === 'model-pill';
+    if (
+      isTourModelStep &&
+      mode === 'mineru' &&
+      !providerSettings.mineruApiKey.trim() &&
+      health &&
+      !health.demo_mineru_configured
+    ) {
+      notify(
+        'info',
+        '演示环境默认使用 PyMuPDF',
+        '如需启用 MinerU v4 云端 OCR，可在「设置」填入 MinerU API Key'
+      );
+      setTourStepIndex(3);
+      return;
+    }
+
     setConversations((prev) =>
       prev.map((conv) =>
         conv.id === activeConvId ? { ...conv, pdfParserMode: mode } : conv
@@ -317,6 +343,9 @@ export default function App() {
       localStorage.setItem(STORAGE_KEYS.providerSettings, JSON.stringify(nextSettings));
     } catch {
       // ignore
+    }
+    if (isTourModelStep) {
+      setTourStepIndex(3);
     }
   };
 
@@ -840,6 +869,26 @@ export default function App() {
     setTourStepIndex(bounded);
   }, []);
 
+  const handleKbDropdownOpenChange = useCallback(
+    (open: boolean) => {
+      setKbDropdownOpen(open);
+      if (!open && tourOpen && ONBOARDING_STEPS[tourStepIndex]?.id === 'kb-select') {
+        setTourStepIndex(2);
+      }
+    },
+    [tourOpen, tourStepIndex]
+  );
+
+  const handleSettingsOpenChange = useCallback(
+    (open: boolean) => {
+      setSettingsOpen(open);
+      if (!open && tourOpen && ONBOARDING_STEPS[tourStepIndex]?.id === 'model-pill') {
+        setTourStepIndex(3);
+      }
+    },
+    [tourOpen, tourStepIndex]
+  );
+
   const handleReplayTour = useCallback(() => {
     tourAutoTriggeredRef.current = true;
     if ((activeConversation?.messages.length || 0) > 0) {
@@ -884,6 +933,8 @@ export default function App() {
         healthError={healthError}
         onRetryHealth={() => void checkHealth()}
         onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        tourStatusStepActive={tourOpen && ONBOARDING_STEPS[tourStepIndex]?.id === 'status'}
+        onTourStatusAdvance={() => setTourStepIndex(1)}
       />
 
       <div className="flex-1 flex min-h-0 relative z-10">
@@ -910,7 +961,7 @@ export default function App() {
             onSelectKb={(id) => setSelectedKbId(id)}
             onOpenKnowledgeManager={() => setKbDialogOpen(true)}
             onOpenHelp={() => setHelpOpen(true)}
-            onKbDropdownOpenChange={setKbDropdownOpen}
+            onKbDropdownOpenChange={handleKbDropdownOpenChange}
           />
 
           <div ref={scrollAreaRef} className="flex-1 overflow-y-auto chat-scroll">
@@ -1133,7 +1184,7 @@ export default function App() {
 
       <SettingsDialog
         open={settingsOpen}
-        onOpenChange={setSettingsOpen}
+        onOpenChange={handleSettingsOpenChange}
         settings={{
           ...providerSettings,
           llmModel: effectiveLlmModel,

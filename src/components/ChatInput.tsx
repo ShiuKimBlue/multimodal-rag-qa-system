@@ -483,10 +483,12 @@ export function ChatInput({
         </AnimatePresence>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground px-0.5">
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <div
+            data-tour="model-pill"
+            className="flex flex-wrap items-center gap-1.5 min-w-0"
+          >
             <button
               type="button"
-              data-tour="model-pill"
               onClick={onOpenSettings}
               title="当前对话模型（点击切换或配置 API Key）"
               className="inline-flex items-center gap-1.5 h-7 px-2 rounded-lg border border-border bg-muted/50 hover:bg-accent text-foreground transition-colors active:scale-95 max-w-[168px] sm:max-w-[230px]"
