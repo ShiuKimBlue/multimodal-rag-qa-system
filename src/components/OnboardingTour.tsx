@@ -41,6 +41,17 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
 }
 
+function resolveBorderRadius(el: HTMLElement): number {
+  const own = Number.parseFloat(window.getComputedStyle(el).borderRadius || '0');
+  if (Number.isFinite(own) && own > 0) return own;
+  const firstChild = el.firstElementChild as HTMLElement | null;
+  if (firstChild) {
+    const childRadius = Number.parseFloat(window.getComputedStyle(firstChild).borderRadius || '0');
+    if (Number.isFinite(childRadius) && childRadius > 0) return childRadius;
+  }
+  return 12;
+}
+
 function measureTourLayout(
   targetName: string,
   padding: number
@@ -55,8 +66,8 @@ function measureTourLayout(
     return { el, layout: null };
   }
 
-  const computedRadius = Number.parseFloat(window.getComputedStyle(el).borderRadius || '12');
-  const radius = Number.isFinite(computedRadius) ? Math.min(computedRadius + padding, 999) : 14;
+  const baseRadius = resolveBorderRadius(el);
+  const radius = Math.min(baseRadius + padding, 999);
 
   const left = clamp(raw.left - padding, 4, vw - 12);
   const top = clamp(raw.top - padding, 4, vh - 12);
@@ -173,15 +184,19 @@ export function OnboardingTour({
 
   useLayoutEffect(() => {
     if (!open || !tourLayout || !cardRef.current) return;
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const box = entry.target.getBoundingClientRect();
-        if (box.width > 0 && box.height > 0) {
-          setCardSize({ width: box.width, height: box.height });
-        }
+    const el = cardRef.current;
+    const syncCardBox = () => {
+      const width = el.offsetWidth;
+      const height = el.offsetHeight;
+      if (width > 0 && height > 0) {
+        setCardSize((prev) =>
+          prev.width === width && prev.height === height ? prev : { width, height }
+        );
       }
-    });
-    observer.observe(cardRef.current);
+    };
+    syncCardBox();
+    const observer = new ResizeObserver(syncCardBox);
+    observer.observe(el);
     return () => observer.disconnect();
   }, [open, stepIndex, tourLayout]);
 
@@ -241,8 +256,8 @@ export function OnboardingTour({
   const arrowOffsetX = clamp(targetCenterX - cardLeft, 24, actualCardWidth - 24);
 
   const springTransition = prefersReducedMotion
-    ? { duration: 0.16 }
-    : { type: 'spring' as const, bounce: 0, duration: 0.34 };
+    ? { duration: 0.14 }
+    : { type: 'spring' as const, stiffness: 460, damping: 38, mass: 0.85 };
 
   const canAdvanceByCard = Boolean(currentStep?.allowCardClickAdvance && !isLast);
 
@@ -323,21 +338,22 @@ export function OnboardingTour({
             />
           </svg>
 
-          {/* 目标高亮边框环 */}
+          {/* 目标高亮边框环（与遮罩/卡片同频 GPU transform 驱动） */}
           <motion.div
             initial={false}
             animate={{
-              left: hole.left,
-              top: hole.top,
+              x: hole.left,
+              y: hole.top,
               width: hole.width,
               height: hole.height,
               borderRadius: hole.radius,
             }}
             transition={springTransition}
-            className="fixed pointer-events-none border-2 border-blue-500/90 shadow-[0_0_0_4px_rgba(59,130,246,0.2)]"
+            style={{ left: 0, top: 0 }}
+            className="fixed pointer-events-none border-[1.5px] border-blue-500/85 shadow-[0_0_0_3px_rgba(59,130,246,0.16)]"
           />
 
-          {/* 极简浮动气泡卡片（无上一步/下一步按钮） */}
+          {/* 极简浮动气泡卡片（禁用 CSS transition-transform，防止与 Framer Motion x/y 冲突拖慢速度） */}
           <motion.div
             ref={cardRef}
             role="dialog"
@@ -345,6 +361,7 @@ export function OnboardingTour({
             initial={{ opacity: 0, scale: 0.96, x: cardLeft, y: cardTop }}
             animate={{ opacity: 1, scale: 1, x: cardLeft, y: cardTop }}
             exit={{ opacity: 0, scale: 0.96 }}
+            whileTap={canAdvanceByCard ? { scale: 0.985 } : undefined}
             transition={springTransition}
             onClick={() => {
               if (canAdvanceByCard) {
@@ -353,8 +370,8 @@ export function OnboardingTour({
             }}
             style={{ width: maxCardWidth, left: 0, top: 0 }}
             className={cn(
-              'fixed z-[61] pointer-events-auto rounded-2xl border border-border/80 bg-popover/95 backdrop-blur-xl text-popover-foreground shadow-2xl p-3.5 transition-transform',
-              canAdvanceByCard && 'cursor-pointer active:scale-[0.985]'
+              'fixed z-[61] pointer-events-auto rounded-2xl border border-border/80 bg-popover/95 backdrop-blur-xl text-popover-foreground shadow-2xl p-3.5',
+              canAdvanceByCard && 'cursor-pointer'
             )}
           >
             {/* 指向锚点的小菱形指示器 */}

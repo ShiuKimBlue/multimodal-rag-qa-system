@@ -59,7 +59,7 @@ const ONBOARDING_STEPS: TourStep[] = [
     interactiveHint: '点下拉框挑选知识库，或轻触本卡片继续',
     allowCardClickAdvance: true,
     placement: 'bottom',
-    padding: 6,
+    padding: 5,
   },
   {
     id: 'model-pill',
@@ -70,7 +70,7 @@ const ONBOARDING_STEPS: TourStep[] = [
     interactiveHint: '点此排按钮体验，或轻触本卡片继续',
     allowCardClickAdvance: true,
     placement: 'top',
-    padding: 6,
+    padding: 5,
   },
   {
     id: 'hero-logo',
@@ -80,7 +80,7 @@ const ONBOARDING_STEPS: TourStep[] = [
     interactiveHint: '点击上方发光图标继续',
     allowCardClickAdvance: false,
     placement: 'bottom',
-    padding: 8,
+    padding: 7,
   },
   {
     id: 'demo-card',
@@ -91,7 +91,7 @@ const ONBOARDING_STEPS: TourStep[] = [
     interactiveHint: '点击高亮卡片立即提问体验',
     allowCardClickAdvance: false,
     placement: 'auto',
-    padding: 6,
+    padding: 5,
   },
 ];
 

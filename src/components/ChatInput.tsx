@@ -485,7 +485,7 @@ export function ChatInput({
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground px-0.5">
           <div
             data-tour="model-pill"
-            className="flex flex-wrap items-center gap-1.5 min-w-0"
+            className="flex flex-wrap items-center gap-1.5 min-w-0 rounded-lg"
           >
             <button
               type="button"
