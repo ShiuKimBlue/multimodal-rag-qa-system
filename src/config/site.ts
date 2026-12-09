@@ -14,18 +14,18 @@ export const APP_META = {
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
-    id: 'deepseek',
-    label: 'DeepSeek',
-    baseUrl: 'https://api.deepseek.com/v1',
-    models: ['deepseek-flash'],
-    description: 'DeepSeek 官方主力多模态与长上下文模型（支持视觉识图与工具调用）',
-  },
-  {
     id: 'longcat',
     label: '美团 LongCat',
     baseUrl: 'https://api.longcat.chat/openai',
     models: ['LongCat-2.5'],
     description: '美团 LongCat 原生多模态与长上下文旗舰模型（OpenAI 兼容接口）',
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    models: ['deepseek-flash'],
+    description: 'DeepSeek 官方主力多模态与长上下文模型（支持视觉识图与工具调用）',
   },
   {
     id: 'openai',
@@ -38,8 +38,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 
 export const DEFAULT_PROVIDER_SETTINGS: UserProviderSettings = {
   llmApiKey: '',
-  llmBaseUrl: 'https://api.deepseek.com/v1',
-  llmModel: 'deepseek-flash',
+  llmBaseUrl: 'https://api.longcat.chat/openai',
+  llmModel: 'LongCat-2.5',
   embeddingApiKey: '',
   embeddingBaseUrl: 'https://api.openai.com/v1',
   embeddingModel: 'text-embedding-3-small',

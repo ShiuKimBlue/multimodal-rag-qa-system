@@ -111,6 +111,7 @@ export interface HealthStatus {
   langchain_version: string;
   demo_ready: boolean;
   demo_llm_configured: boolean;
+  demo_default_model?: string;
   demo_embedding_configured: boolean;
   demo_asr_configured: boolean;
   demo_mineru_configured: boolean;

@@ -81,6 +81,7 @@ export function Navbar({
       <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
         <button
           type="button"
+          data-tour="status"
           onClick={() => {
             if (healthError || !healthLoading) onRetryHealth();
           }}

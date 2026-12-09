@@ -26,8 +26,8 @@ class Settings(BaseSettings):
 
     # 默认演示 LLM 配置（OpenAI 兼容）
     llm_api_key: str = ""
-    llm_base_url: str = "https://api.deepseek.com/v1"
-    default_model: str = "deepseek-flash"
+    llm_base_url: str = "https://api.longcat.chat/openai"
+    default_model: str = "LongCat-2.5"
     max_tokens: int = 2048
     temperature: float = 0.4
 

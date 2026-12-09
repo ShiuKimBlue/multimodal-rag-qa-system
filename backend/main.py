@@ -125,6 +125,7 @@ async def health_check():
         "langchain_version": _get_pkg_version("langchain"),
         "demo_ready": bool(kbs),
         "demo_llm_configured": bool(settings.llm_api_key.strip()),
+        "demo_default_model": settings.default_model,
         "demo_embedding_configured": bool(settings.embedding_api_key.strip()),
         "demo_asr_configured": bool(settings.asr_api_key.strip()),
         "demo_mineru_configured": bool(settings.mineru_api_key.strip()),

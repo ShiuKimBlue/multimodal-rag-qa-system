@@ -7,6 +7,7 @@ import { HelpDialog } from './components/HelpDialog';
 import { KnowledgeBaseDialog } from './components/KnowledgeBaseDialog';
 import { MessageBubble } from './components/MessageBubble';
 import { Navbar } from './components/Navbar';
+import { OnboardingTour, TourStep } from './components/OnboardingTour';
 import { ParticleBackground } from './components/ParticleBackground';
 import { ReferenceDrawer } from './components/ReferenceDrawer';
 import { SettingsDialog } from './components/SettingsDialog';
@@ -34,7 +35,57 @@ const STORAGE_KEYS = {
   conversations: 'mm_rag_conversations_v2',
   activeConvId: 'mm_rag_active_conv_v2',
   providerSettings: 'mm_rag_provider_settings_v2',
+  onboardingDone: 'mm_rag_onboarding_done_v1',
 } as const;
+
+const ONBOARDING_STEPS: TourStep[] = [
+  {
+    id: 'status',
+    target: 'status',
+    title: '后端状态灯',
+    description:
+      '绿色「演示在线」即可直接提问；若显示「唤醒中」请稍等约 15–30 秒，离线时点一下即可重连免费云端服务。',
+    placement: 'bottom',
+    padding: 6,
+  },
+  {
+    id: 'kb-select',
+    target: 'kb-select',
+    title: '选择与管理知识库',
+    description:
+      '点击这里切换预置业务演示库；也可点击右侧「文档管理」新建库并上传自己的 PDF 切分持久化入库。',
+    placement: 'bottom',
+    padding: 6,
+  },
+  {
+    id: 'model-pill',
+    target: 'model-pill',
+    title: '切换模型与 PDF 解析引擎',
+    description:
+      '默认已接入美团龙猫（LongCat-2.5）演示额度，点击可切换模型或填入自有 Key；右侧支持切换 PyMuPDF 秒读或 MinerU v4 OCR。',
+    placement: 'top',
+    padding: 6,
+  },
+  {
+    id: 'hero-logo',
+    target: 'hero-logo',
+    title: '点亮图标展开演示库',
+    description: '点击这颗中央图标，即可展开内置的多场景示例问题卡片。',
+    interactiveHint: '可直接点击上方图标展开，或点「下一步」自动展开',
+    placement: 'bottom',
+    padding: 8,
+  },
+  {
+    id: 'demo-card',
+    target: 'demo-card',
+    title: '一键体验溯源问答',
+    description:
+      '点击任意卡片即可自动检索并回答，回答中的 [1] 角标可点开核对原文件正文与精确页码。',
+    interactiveHint: '点一下高亮卡片立即发送演示提问',
+    placement: 'auto',
+    padding: 6,
+  },
+];
 
 function normalizeBaseUrl(url?: string): string {
   return (url || '').trim().replace(/\/+$/, '');
@@ -62,7 +113,13 @@ function loadSavedSettings(): UserProviderSettings {
     if (!raw) return DEFAULT_PROVIDER_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<UserProviderSettings>;
     const merged: UserProviderSettings = { ...DEFAULT_PROVIDER_SETTINGS, ...parsed };
-    if (!merged.llmApiKey && merged.llmModel === 'deepseek-chat') {
+    if (
+      !merged.llmApiKey.trim() &&
+      (merged.llmModel === 'deepseek-chat' ||
+        merged.llmModel === 'deepseek-flash' ||
+        normalizeBaseUrl(merged.llmBaseUrl) === 'https://api.deepseek.com/v1')
+    ) {
+      merged.llmBaseUrl = DEFAULT_PROVIDER_SETTINGS.llmBaseUrl;
       merged.llmModel = DEFAULT_PROVIDER_SETTINGS.llmModel;
     }
     if (
@@ -118,15 +175,6 @@ export default function App() {
   const activeConversation =
     conversations.find((c) => c.id === activeConvId) || conversations[0];
 
-  const effectiveLlmModel =
-    activeConversation?.llmModel &&
-    normalizeBaseUrl(activeConversation.llmBaseUrl) === normalizeBaseUrl(providerSettings.llmBaseUrl)
-      ? activeConversation.llmModel
-      : providerSettings.llmModel;
-
-  const effectivePdfParserMode: PdfParserMode =
-    activeConversation?.pdfParserMode || providerSettings.pdfParserMode;
-
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBaseInfo[]>([
     {
       id: APP_META.defaultKbId,
@@ -153,6 +201,16 @@ export default function App() {
   const [healthLoading, setHealthLoading] = useState(true);
   const [healthError, setHealthError] = useState(false);
 
+  const effectiveLlmModel = !providerSettings.llmApiKey.trim()
+    ? health?.demo_default_model || providerSettings.llmModel
+    : activeConversation?.llmModel &&
+        normalizeBaseUrl(activeConversation.llmBaseUrl) === normalizeBaseUrl(providerSettings.llmBaseUrl)
+      ? activeConversation.llmModel
+      : providerSettings.llmModel;
+
+  const effectivePdfParserMode: PdfParserMode =
+    activeConversation?.pdfParserMode || providerSettings.pdfParserMode;
+
   const [inputValue, setInputValue] = useState('');
   const [streamingConvIds, setStreamingConvIds] = useState<string[]>([]);
   const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
@@ -172,6 +230,9 @@ export default function App() {
   const [kbDialogOpen, setKbDialogOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStepIndex, setTourStepIndex] = useState(0);
+  const [kbDropdownOpen, setKbDropdownOpen] = useState(false);
 
   const [refDrawerOpen, setRefDrawerOpen] = useState(false);
   const [drawerRefs, setDrawerRefs] = useState<ReferenceItem[]>([]);
@@ -182,6 +243,7 @@ export default function App() {
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const chatAbortsRef = useRef<Map<string, AbortController>>(new Map());
   const activeConvIdRef = useRef<string>(activeConvId);
+  const tourAutoTriggeredRef = useRef(false);
 
   useEffect(() => {
     activeConvIdRef.current = activeConvId;
@@ -201,6 +263,16 @@ export default function App() {
     },
     []
   );
+
+  const handleCloseTour = useCallback(() => {
+    tourAutoTriggeredRef.current = true;
+    setTourOpen(false);
+    try {
+      localStorage.setItem(STORAGE_KEYS.onboardingDone, '1');
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -463,7 +535,7 @@ export default function App() {
           })),
           history: historySnapshot,
           kb_id: targetKbId,
-          model: targetModel,
+          model: targetSettings.llmApiKey.trim() ? targetModel : '',
           thread_id: targetConvId,
           top_k: 5,
         },
@@ -563,6 +635,9 @@ export default function App() {
   };
 
   const sendMessage = async (overrideText?: string, overrideKbId?: string) => {
+    if (tourOpen) {
+      handleCloseTour();
+    }
     const text = (overrideText ?? inputValue).trim();
     const targetConvId = activeConversation.id;
     if (
@@ -737,6 +812,65 @@ export default function App() {
     setRefDrawerOpen(true);
   };
 
+  useEffect(() => {
+    if (tourAutoTriggeredRef.current) return;
+    try {
+      if (localStorage.getItem(STORAGE_KEYS.onboardingDone) === '1') {
+        tourAutoTriggeredRef.current = true;
+        return;
+      }
+    } catch {
+      // 忽略无痕或存储受限环境
+    }
+    if ((activeConversation?.messages.length || 0) > 0) return;
+
+    const timer = window.setTimeout(() => {
+      tourAutoTriggeredRef.current = true;
+      setTourStepIndex(0);
+      setTourOpen(true);
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [activeConversation?.messages.length]);
+
+  const handleTourStepChange = useCallback((nextIndex: number) => {
+    const bounded = Math.max(0, Math.min(nextIndex, ONBOARDING_STEPS.length - 1));
+    if (ONBOARDING_STEPS[bounded]?.id === 'demo-card') {
+      setDemoExpanded(true);
+    }
+    setTourStepIndex(bounded);
+  }, []);
+
+  const handleReplayTour = useCallback(() => {
+    tourAutoTriggeredRef.current = true;
+    if ((activeConversation?.messages.length || 0) > 0) {
+      const existingEmpty = conversations.find((c) => c.messages.length === 0);
+      if (existingEmpty) {
+        setActiveConvId(existingEmpty.id);
+        if (existingEmpty.kbId) setSelectedKbId(existingEmpty.kbId);
+      } else {
+        const created = createEmptyConversation(selectedKbId, {
+          llmModel: effectiveLlmModel,
+          llmBaseUrl: providerSettings.llmBaseUrl,
+          pdfParserMode: effectivePdfParserMode,
+        });
+        setConversations((prev) => [created, ...prev]);
+        setActiveConvId(created.id);
+      }
+    }
+    setDemoExpanded(false);
+    window.setTimeout(() => {
+      setTourStepIndex(0);
+      setTourOpen(true);
+    }, 120);
+  }, [
+    activeConversation?.messages.length,
+    conversations,
+    selectedKbId,
+    effectiveLlmModel,
+    providerSettings.llmBaseUrl,
+    effectivePdfParserMode,
+  ]);
+
   const messages = activeConversation?.messages || [];
 
   return (
@@ -776,6 +910,7 @@ export default function App() {
             onSelectKb={(id) => setSelectedKbId(id)}
             onOpenKnowledgeManager={() => setKbDialogOpen(true)}
             onOpenHelp={() => setHelpOpen(true)}
+            onKbDropdownOpenChange={setKbDropdownOpen}
           />
 
           <div ref={scrollAreaRef} className="flex-1 overflow-y-auto chat-scroll">
@@ -786,7 +921,15 @@ export default function App() {
                   <div className="text-center space-y-2.5">
                     <button
                       type="button"
-                      onClick={() => setDemoExpanded((prev) => !prev)}
+                      data-tour="hero-logo"
+                      onClick={() => {
+                        if (tourOpen && ONBOARDING_STEPS[tourStepIndex]?.id === 'hero-logo') {
+                          setDemoExpanded(true);
+                          setTourStepIndex(4);
+                          return;
+                        }
+                        setDemoExpanded((prev) => !prev);
+                      }}
                       aria-expanded={demoExpanded}
                       aria-label="演示体验：展开或收起预置业务演示库"
                       title="演示体验 · 点击问题立即触发 RAG 检索与溯源"
@@ -865,7 +1008,7 @@ export default function App() {
                         className="overflow-hidden !mt-0"
                       >
                         <div className="pt-6 space-y-5">
-                          {DEMO_KB_GROUPS.map((group) => {
+                          {DEMO_KB_GROUPS.map((group, groupIdx) => {
                             const liveKb = knowledgeBases.find((k) => k.id === group.kbId);
                             return (
                               <div key={group.kbId} className="space-y-2.5">
@@ -879,10 +1022,13 @@ export default function App() {
                                   </Badge>
                                 </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                                  {group.prompts.map((item) => (
+                                  {group.prompts.map((item, itemIdx) => (
                                     <button
                                       key={`${group.kbId}_${item.title}`}
                                       type="button"
+                                      data-tour={
+                                        groupIdx === 0 && itemIdx === 0 ? 'demo-card' : undefined
+                                      }
                                       onClick={() => void sendMessage(item.question, group.kbId)}
                                       className="p-3.5 rounded-2xl border border-border bg-card/85 hover:bg-accent/70 hover:border-blue-500/40 text-left transition-all active:scale-[0.98] shadow-sm"
                                     >
@@ -1000,6 +1146,7 @@ export default function App() {
         open={helpOpen}
         onOpenChange={setHelpOpen}
         langchainVersion={health?.langchain_version}
+        onReplayTour={handleReplayTour}
       />
 
       <Dialog open={Boolean(previewImage)} onOpenChange={(open) => !open && setPreviewImage(null)}>
@@ -1018,6 +1165,24 @@ export default function App() {
           )}
         </DialogContent>
       </Dialog>
+
+      <OnboardingTour
+        open={
+          tourOpen &&
+          messages.length === 0 &&
+          !settingsOpen &&
+          !kbDialogOpen &&
+          !helpOpen &&
+          !mobileMenuOpen &&
+          !kbDropdownOpen &&
+          !refDrawerOpen &&
+          !previewImage
+        }
+        stepIndex={tourStepIndex}
+        steps={ONBOARDING_STEPS}
+        onStepChange={handleTourStepChange}
+        onClose={() => handleCloseTour()}
+      />
 
       <ToastNotice toast={toast} onClose={() => setToast(null)} />
       </div>

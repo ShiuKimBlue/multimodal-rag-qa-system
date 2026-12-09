@@ -15,9 +15,12 @@ export const API_BASE_URL = (
 function buildProviderHeaders(settings?: UserProviderSettings): Record<string, string> {
   if (!settings) return {};
   const headers: Record<string, string> = {};
-  if (settings.llmApiKey.trim()) headers['X-LLM-Api-Key'] = settings.llmApiKey.trim();
-  if (settings.llmBaseUrl.trim()) headers['X-LLM-Base-Url'] = settings.llmBaseUrl.trim();
-  if (settings.llmModel.trim()) headers['X-LLM-Model'] = settings.llmModel.trim();
+  const customLlmKey = settings.llmApiKey.trim();
+  if (customLlmKey) {
+    headers['X-LLM-Api-Key'] = customLlmKey;
+    if (settings.llmBaseUrl.trim()) headers['X-LLM-Base-Url'] = settings.llmBaseUrl.trim();
+    if (settings.llmModel.trim()) headers['X-LLM-Model'] = settings.llmModel.trim();
+  }
   if (settings.embeddingApiKey.trim()) headers['X-Embedding-Api-Key'] = settings.embeddingApiKey.trim();
   if (settings.embeddingBaseUrl.trim()) headers['X-Embedding-Base-Url'] = settings.embeddingBaseUrl.trim();
   if (settings.embeddingModel.trim()) headers['X-Embedding-Model'] = settings.embeddingModel.trim();

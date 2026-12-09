@@ -1,12 +1,15 @@
+import { Compass } from 'lucide-react';
+import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 
 interface HelpDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   langchainVersion?: string;
+  onReplayTour?: () => void;
 }
 
-export function HelpDialog({ open, onOpenChange, langchainVersion }: HelpDialogProps) {
+export function HelpDialog({ open, onOpenChange, langchainVersion, onReplayTour }: HelpDialogProps) {
   const lcVersionText =
     langchainVersion && langchainVersion !== 'unknown'
       ? `LangChain v${langchainVersion}`
@@ -59,6 +62,24 @@ export function HelpDialog({ open, onOpenChange, langchainVersion }: HelpDialogP
               <li>• 支持多对话后台独立流式生成；助手末条回复左下角支持一键复制与重试。</li>
             </ul>
           </div>
+
+          {onReplayTour && (
+            <div className="pt-2 border-t border-border flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  onOpenChange(false);
+                  onReplayTour();
+                }}
+                className="h-8 text-xs gap-1.5"
+              >
+                <Compass className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                重新播放功能引导
+              </Button>
+            </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>

@@ -112,6 +112,20 @@ def test_resolve_provider_config_and_same_host_inheritance():
     assert cfg.asr_api_key == "sk-relay-custom"
     assert cfg.embedding_api_key == "sk-relay-custom"
 
+    # 未传自定义 LLM Key（演示模式）时忽略旧网关/模型头，固定回退服务端默认配对配置
+    demo_cfg = resolve_provider_config(
+        Headers(
+            {
+                "x-llm-base-url": "https://api.deepseek.com/v1",
+                "x-llm-model": "deepseek-flash",
+            }
+        ),
+        request_model="deepseek-flash",
+    )
+    assert demo_cfg.using_demo_llm is True
+    assert demo_cfg.llm_base_url == "https://api.longcat.chat/openai"
+    assert demo_cfg.llm_model == "LongCat-2.5"
+
 
 def test_demo_rate_limiter_enforces_limit():
     from fastapi import HTTPException

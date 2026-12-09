@@ -109,7 +109,7 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave }: Setting
                 id="llm-base-url"
                 value={draft.llmBaseUrl}
                 onChange={(e) => setDraft({ ...draft, llmBaseUrl: e.target.value })}
-                placeholder="https://api.deepseek.com/v1"
+                placeholder="https://api.longcat.chat/openai"
                 className="text-base sm:text-xs font-mono"
               />
             </div>
@@ -120,7 +120,7 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave }: Setting
                 id="llm-model"
                 value={draft.llmModel}
                 onChange={(e) => setDraft({ ...draft, llmModel: e.target.value })}
-                placeholder="deepseek-flash / LongCat-2.5 / 自定义模型 ID"
+                placeholder="LongCat-2.5 / deepseek-flash / 自定义模型 ID"
                 className="text-base sm:text-xs font-mono"
               />
               {activePreset && activePreset.models.length > 0 && (

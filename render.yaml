@@ -17,9 +17,9 @@ services:
       - key: LLM_API_KEY
         sync: false
       - key: LLM_BASE_URL
-        value: https://api.deepseek.com/v1
+        value: https://api.longcat.chat/openai
       - key: DEFAULT_MODEL
-        value: deepseek-flash
+        value: LongCat-2.5
       - key: EMBEDDING_API_KEY
         sync: false
       - key: EMBEDDING_BASE_URL

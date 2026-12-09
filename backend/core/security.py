@@ -43,9 +43,15 @@ def resolve_provider_config(headers: Headers, request_model: str = "") -> Provid
     header_llm_url = headers.get("x-llm-base-url", "").strip()
     header_llm_model = headers.get("x-llm-model", "").strip()
 
-    llm_api_key = header_llm_key or settings.llm_api_key.strip()
-    llm_base_url = (header_llm_url or settings.llm_base_url).strip().rstrip("/")
-    llm_model = (request_model or header_llm_model or settings.default_model).strip()
+    if header_llm_key:
+        llm_api_key = header_llm_key
+        llm_base_url = (header_llm_url or settings.llm_base_url).strip().rstrip("/")
+        llm_model = (request_model or header_llm_model or settings.default_model).strip()
+    else:
+        # 演示模式固定使用服务端已配对的 Base URL 与默认模型，防止旧缓存请求头跨网关 401
+        llm_api_key = settings.llm_api_key.strip()
+        llm_base_url = settings.llm_base_url.strip().rstrip("/")
+        llm_model = settings.default_model.strip()
 
     header_emb_key = headers.get("x-embedding-api-key", "").strip()
     header_emb_url = headers.get("x-embedding-base-url", "").strip()
