@@ -66,13 +66,16 @@ function measureTourLayout(
     return { el, layout: null };
   }
 
-  const baseRadius = resolveBorderRadius(el);
-  const radius = Math.min(baseRadius + padding, 999);
-
   const left = clamp(raw.left - padding, 4, vw - 12);
   const top = clamp(raw.top - padding, 4, vh - 12);
   const right = clamp(raw.right + padding, left + 8, vw - 4);
   const bottom = clamp(raw.bottom + padding, top + 8, vh - 4);
+  const holeWidth = right - left;
+  const holeHeight = bottom - top;
+
+  // SVG <rect rx ry> 对超界值会按宽高独立夹紧成椭圆；用短边一半上限保持与 CSS 同心圆弧一致
+  const baseRadius = Math.min(resolveBorderRadius(el), Math.min(raw.width, raw.height) / 2);
+  const radius = Math.min(baseRadius + padding, Math.min(holeWidth, holeHeight) / 2);
 
   return {
     el,
@@ -80,8 +83,8 @@ function measureTourLayout(
       hole: {
         left,
         top,
-        width: right - left,
-        height: bottom - top,
+        width: holeWidth,
+        height: holeHeight,
         radius,
       },
       vw,
