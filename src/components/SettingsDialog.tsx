@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RotateCcw, ShieldCheck } from 'lucide-react';
 import { DEFAULT_PROVIDER_SETTINGS, PROVIDER_PRESETS } from '../config/site';
 import { PdfParserMode, UserProviderSettings } from '../types';
@@ -19,11 +19,14 @@ interface SettingsDialogProps {
 
 export function SettingsDialog({ open, onOpenChange, settings, onSave }: SettingsDialogProps) {
   const [draft, setDraft] = useState<UserProviderSettings>(settings);
+  const wasOpenRef = useRef(false);
 
+  // 仅在弹窗由关闭转为打开时初始化草稿，防止后台流式输出触发父组件重渲染清空输入内容
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       setDraft(settings);
     }
+    wasOpenRef.current = open;
   }, [open, settings]);
 
   const normalizedUrl = draft.llmBaseUrl.trim().replace(/\/+$/, '');

@@ -66,6 +66,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   images?: ImageAttachment[];
+  strippedImageCount?: number;
   audios?: AudioAttachment[];
   references?: ReferenceItem[];
   retrievedCount?: number;

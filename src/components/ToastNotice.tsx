@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, CheckCircle, Info, X, XCircle } from 'lucide-react';
 import { ToastNoticeData } from '../types';
@@ -17,11 +17,17 @@ const STYLE_MAP: Record<ToastNoticeData['type'], string> = {
 };
 
 export function ToastNotice({ toast, onClose }: ToastNoticeProps) {
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(onClose, toast.duration ?? 3500);
+    const timer = setTimeout(() => onCloseRef.current(), toast.duration ?? 3500);
     return () => clearTimeout(timer);
-  }, [toast, onClose]);
+  }, [toast]);
 
   const renderIcon = (type: ToastNoticeData['type']) => {
     switch (type) {

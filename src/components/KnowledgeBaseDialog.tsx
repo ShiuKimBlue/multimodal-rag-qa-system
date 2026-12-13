@@ -1,7 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Database, FileText, FolderPlus, Loader2, Trash2, Upload } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { DocumentInfo, KnowledgeBaseInfo, PdfParserMode } from '../types';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from './ui/alert-dialog';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
@@ -39,7 +49,21 @@ export function KnowledgeBaseDialog({
   const [creatingKb, setCreatingKb] = useState(false);
   const [parserMode, setParserMode] = useState<PdfParserMode>(defaultParserMode);
   const [uploading, setUploading] = useState(false);
+  const [deletingKb, setDeletingKb] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const loadSeqRef = useRef(0);
+  const selectedKbIdRef = useRef(selectedKbId);
+
+  useEffect(() => {
+    selectedKbIdRef.current = selectedKbId;
+  }, [selectedKbId]);
+
+  useEffect(() => {
+    if (!open) {
+      setConfirmDeleteOpen(false);
+    }
+  }, [open]);
 
   useEffect(() => {
     setParserMode(defaultParserMode);
@@ -47,24 +71,34 @@ export function KnowledgeBaseDialog({
 
   const activeKb = knowledgeBases.find((k) => k.id === selectedKbId);
 
-  const loadDocs = async (kbId: string) => {
-    if (!kbId) return;
-    setLoadingDocs(true);
-    try {
-      const list = await apiClient.listDocuments(kbId);
-      setDocuments(list);
-    } catch (err) {
-      onNotify('error', '读取文档列表失败', err instanceof Error ? err.message : undefined);
-    } finally {
-      setLoadingDocs(false);
-    }
-  };
+  const loadDocs = useCallback(
+    async (kbId: string) => {
+      if (!kbId) return;
+      const reqSeq = ++loadSeqRef.current;
+      setLoadingDocs(true);
+      try {
+        const list = await apiClient.listDocuments(kbId);
+        if (loadSeqRef.current === reqSeq) {
+          setDocuments(list);
+        }
+      } catch (err) {
+        if (loadSeqRef.current === reqSeq) {
+          onNotify('error', '读取文档列表失败', err instanceof Error ? err.message : undefined);
+        }
+      } finally {
+        if (loadSeqRef.current === reqSeq) {
+          setLoadingDocs(false);
+        }
+      }
+    },
+    [onNotify]
+  );
 
   useEffect(() => {
     if (open && selectedKbId) {
       void loadDocs(selectedKbId);
     }
-  }, [open, selectedKbId]);
+  }, [open, selectedKbId, loadDocs]);
 
   const handleCreateKb = async () => {
     if (!newKbName.trim()) return;
@@ -87,20 +121,33 @@ export function KnowledgeBaseDialog({
   };
 
   const handleDeleteKb = async () => {
-    if (!activeKb || activeKb.is_demo) return;
+    if (!activeKb || activeKb.is_demo || deletingKb) return;
+    const deletedId = activeKb.id;
+    const deletedName = activeKb.name;
+    const fallbackKb = knowledgeBases.find((k) => k.id !== deletedId);
+    setDeletingKb(true);
     try {
-      await apiClient.deleteKnowledgeBase(activeKb.id);
+      await apiClient.deleteKnowledgeBase(deletedId);
+      setConfirmDeleteOpen(false);
+      if (selectedKbIdRef.current === deletedId && fallbackKb) {
+        onSelectKb(fallbackKb.id);
+      }
       await onRefreshKbs();
-      onNotify('success', '知识库已删除', activeKb.name);
+      onNotify('success', '知识库已删除', deletedName);
     } catch (err) {
       onNotify('error', '删除知识库失败', err instanceof Error ? err.message : undefined);
+    } finally {
+      setDeletingKb(false);
     }
   };
 
   const handleDeleteDoc = async (doc: DocumentInfo) => {
+    const targetKbId = selectedKbId;
     try {
-      await apiClient.deleteDocument(selectedKbId, doc.doc_id);
-      await loadDocs(selectedKbId);
+      await apiClient.deleteDocument(targetKbId, doc.doc_id);
+      if (selectedKbIdRef.current === targetKbId) {
+        await loadDocs(targetKbId);
+      }
       await onRefreshKbs();
       onNotify('success', '文档已移除', doc.filename);
     } catch (err) {
@@ -109,16 +156,20 @@ export function KnowledgeBaseDialog({
   };
 
   const handleFileChange = async (file: File) => {
+    const targetKbId = selectedKbId;
     setUploading(true);
     try {
-      await onUploadPdfToKb(file, selectedKbId, parserMode);
-      await loadDocs(selectedKbId);
+      await onUploadPdfToKb(file, targetKbId, parserMode);
+      if (selectedKbIdRef.current === targetKbId) {
+        await loadDocs(targetKbId);
+      }
     } finally {
       setUploading(false);
     }
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[95vw] max-w-2xl max-h-[88vh] flex flex-col p-4 sm:p-6">
         <DialogHeader>
@@ -218,11 +269,12 @@ export function KnowledgeBaseDialog({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void handleDeleteKb()}
+                disabled={deletingKb || uploading}
+                onClick={() => setConfirmDeleteOpen(true)}
                 className="h-8 text-destructive hover:text-destructive"
                 title="删除当前自定义知识库"
               >
-                删除库
+                {deletingKb ? '删除中...' : '删除库'}
               </Button>
             )}
           </div>
@@ -288,5 +340,35 @@ export function KnowledgeBaseDialog({
         />
       </DialogContent>
     </Dialog>
+
+    <AlertDialog
+      open={confirmDeleteOpen}
+      onOpenChange={(next) => {
+        if (!deletingKb) setConfirmDeleteOpen(next);
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>确认删除自定义知识库？</AlertDialogTitle>
+          <AlertDialogDescription>
+            即将永久删除知识库「{activeKb?.name}」及其全部已入库文档与索引切片，此操作无法撤销。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={deletingKb}>取消</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={deletingKb}
+            onClick={(e) => {
+              e.preventDefault();
+              void handleDeleteKb();
+            }}
+            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+          >
+            {deletingKb ? '正在删除...' : '确认删除'}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </>
   );
 }

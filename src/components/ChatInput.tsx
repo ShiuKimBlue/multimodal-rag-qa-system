@@ -1,4 +1,4 @@
-import { KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { ClipboardEvent, DragEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -72,7 +72,12 @@ function isLikelyTextOnlyModel(model: string): boolean {
     lower === 'deepseek-reasoner' ||
     lower.startsWith('qwen-plus') ||
     lower.startsWith('qwen-max') ||
-    lower.startsWith('qwen-turbo')
+    lower.startsWith('qwen-turbo') ||
+    lower.startsWith('qwen-long') ||
+    lower.startsWith('gpt-3.5') ||
+    lower === 'o1-mini' ||
+    lower === 'o1-preview' ||
+    lower === 'o3-mini'
   );
 }
 
@@ -117,6 +122,7 @@ export function ChatInput({
 
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
@@ -202,6 +208,82 @@ export function ChatInput({
         '无法启动麦克风录音',
         '请检查浏览器麦克风权限，或改用右侧按钮直接上传 MP3/M4A/WAV 音频文件。'
       );
+    }
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    let handledImage = false;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          onUploadImage(file);
+          handledImage = true;
+        }
+      }
+    }
+    if (handledImage) {
+      e.preventDefault();
+    }
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isDraggingFile) setIsDraggingFile(true);
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setIsDraggingFile(false);
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingFile(false);
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length === 0) return;
+
+    let pdfTaken = pdfProgress.active;
+    let audioTaken = isTranscribingAudio || isRecording;
+    const skippedReasons: string[] = [];
+
+    for (const file of files) {
+      const lowerName = file.name.toLowerCase();
+      if (lowerName.endsWith('.pdf') || file.type === 'application/pdf') {
+        if (pdfTaken) {
+          skippedReasons.push(`已跳过 ${file.name}（同时仅解析 1 个 PDF）`);
+        } else {
+          pdfTaken = true;
+          onUploadPdf(file);
+        }
+      } else if (
+        file.type.startsWith('image/') ||
+        /\.(png|jpe?g|gif|webp|bmp|heic|heif)$/i.test(lowerName)
+      ) {
+        onUploadImage(file);
+      } else if (
+        file.type.startsWith('audio/') ||
+        /\.(mp3|wav|m4a|aac|ogg|flac|webm)$/i.test(lowerName)
+      ) {
+        if (audioTaken) {
+          skippedReasons.push(`已跳过 ${file.name}（同时仅转写 1 段音频）`);
+        } else {
+          audioTaken = true;
+          onUploadAudio(file);
+        }
+      } else {
+        skippedReasons.push(`不支持格式: ${file.name}`);
+      }
+    }
+
+    if (skippedReasons.length > 0) {
+      onNotify('warning', '部分拖入文件未处理', skippedReasons.join('；'));
     }
   };
 
@@ -541,17 +623,26 @@ export function ChatInput({
           <span className="hidden sm:inline flex-shrink-0">Enter 发送 · Shift+Enter 换行</span>
         </div>
 
-        <div className="rounded-2xl border border-border bg-card shadow-sm transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-ring/30 focus-within:ring-[3px]">
+        <div
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          className={cn(
+            'rounded-2xl border bg-card shadow-sm transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-ring/30 focus-within:ring-[3px]',
+            isDraggingFile ? 'border-blue-500 ring-2 ring-blue-500/30 bg-blue-500/5' : 'border-border'
+          )}
+        >
           <Textarea
             ref={textareaRef}
             rows={1}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             placeholder={
               isStreaming
                 ? '智能体正在回复中，可先编辑下一条提问...'
-                : '输入问题检索当前知识库，或上传图片 / 语音提问...'
+                : '输入问题检索知识库，支持粘贴截图或拖拽 PDF / 图片 / 音频...'
             }
             className="min-h-[42px] max-h-36 resize-none border-0 bg-transparent dark:bg-transparent shadow-none focus-visible:ring-0 focus-visible:border-transparent px-3.5 pt-3 pb-1.5 text-base sm:text-sm leading-relaxed"
           />

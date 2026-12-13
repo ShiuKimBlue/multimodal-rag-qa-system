@@ -1,6 +1,6 @@
-import { ReactNode, useMemo, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Bot, Check, Copy, FileSearch, Mic, RotateCcw, User, Users } from 'lucide-react';
+import { Bot, Check, Copy, FileSearch, Image as ImageIcon, Mic, RotateCcw, User, Users } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ChatMessage, ReferenceItem } from '../types';
@@ -18,17 +18,147 @@ interface MessageBubbleProps {
   onPreviewImage?: (dataUrl: string, name: string) => void;
 }
 
+function rewriteCitationsInPlainText(text: string): string {
+  // 避开转义 \[n\]/\[n]、嵌套链接文本 [参考[1]](url)、图片/非数字参考式链接与脚注定义，保留连续引用 [1][2]
+  // 使用 [^[\]\n] 严格隔离方括号边界，避免嵌套量词发生指数级回溯（ReDoS）
+  return text.replace(
+    /(\\\[\d+|!?\[[^[\]\n]*(?:\[[^[\]\n]*\][^[\]\n]*)*\]\([^)\n]*\)|!\[[^\]\n]*\]\[[^\]\n]*\]|\[(?![0-9]+\])[^\]\n]+\]\[[^\]\n]*\]|\[\d+\]\[(?![0-9]+\])[^\]\n]+\]|\[\^\d+\]|\[\d+\]:)|\[(\d+)\]/g,
+    (match, preserved: string | undefined, num: string | undefined) =>
+      preserved ? match : `[${num}](#cite-${num})`
+  );
+}
+
 function transformCitationsOutsideCode(markdownText: string): string {
   if (!markdownText) return '';
-  const segments = markdownText.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
-  return segments
-    .map((segment) => {
-      if (segment.startsWith('```') || segment.startsWith('`')) {
-        return segment;
+  const out: string[] = [];
+  const n = markdownText.length;
+  let i = 0;
+  let plainStart = 0;
+
+  while (i < n) {
+    // 1. 识别行首 >= 3 个 ` 或 ~ 的围栏代码块（支持 4 反引号包裹 3 反引号及流式未闭合围栏）
+    if (i === 0 || markdownText[i - 1] === '\n') {
+      let lineScan = i;
+      let spaces = 0;
+      while (lineScan < n && markdownText[lineScan] === ' ' && spaces < 3) {
+        lineScan++;
+        spaces++;
       }
-      return segment.replace(/\[(\d+)\](?!\()/g, '[$1](#cite-$1)');
-    })
-    .join('');
+      const ch = markdownText[lineScan];
+      if (ch === '`' || ch === '~') {
+        let fenceLen = 0;
+        while (lineScan + fenceLen < n && markdownText[lineScan + fenceLen] === ch) {
+          fenceLen++;
+        }
+        const infoEnd = markdownText.indexOf('\n', lineScan + fenceLen);
+        const infoSlice =
+          infoEnd === -1
+            ? markdownText.slice(lineScan + fenceLen)
+            : markdownText.slice(lineScan + fenceLen, infoEnd);
+        const validBacktickInfo = ch !== '`' || !infoSlice.includes('`');
+        if (fenceLen >= 3 && validBacktickInfo) {
+          if (i > plainStart) {
+            out.push(rewriteCitationsInPlainText(markdownText.slice(plainStart, i)));
+          }
+          if (infoEnd === -1) {
+            out.push(markdownText.slice(i));
+            return out.join('');
+          }
+          let pos = infoEnd + 1;
+          let closeEnd = n;
+          while (pos <= n) {
+            const nextNl = markdownText.indexOf('\n', pos);
+            const rawLine = nextNl === -1 ? markdownText.slice(pos) : markdownText.slice(pos, nextNl);
+            const trimmed = rawLine.replace(/^ {0,3}/, '').replace(/[ \t\r]+$/, '');
+            if (
+              trimmed.length >= fenceLen &&
+              trimmed.split('').every((c) => c === ch)
+            ) {
+              closeEnd = nextNl === -1 ? n : nextNl + 1;
+              break;
+            }
+            if (nextNl === -1) break;
+            pos = nextNl + 1;
+          }
+          out.push(markdownText.slice(i, closeEnd));
+          i = closeEnd;
+          plainStart = closeEnd;
+          continue;
+        }
+      }
+    }
+
+    // 2. 识别行内单/多反引号代码跨度（要求起止反引号长度严格一致）
+    if (markdownText[i] === '`') {
+      let openLen = 0;
+      while (i + openLen < n && markdownText[i + openLen] === '`') {
+        openLen++;
+      }
+      let searchPos = i + openLen;
+      let matchEnd = -1;
+      while (searchPos < n) {
+        if (markdownText[searchPos] === '`') {
+          let closeLen = 0;
+          while (searchPos + closeLen < n && markdownText[searchPos + closeLen] === '`') {
+            closeLen++;
+          }
+          if (closeLen === openLen) {
+            matchEnd = searchPos + closeLen;
+            break;
+          }
+          searchPos += closeLen;
+        } else {
+          searchPos++;
+        }
+      }
+      if (matchEnd !== -1) {
+        if (i > plainStart) {
+          out.push(rewriteCitationsInPlainText(markdownText.slice(plainStart, i)));
+        }
+        out.push(markdownText.slice(i, matchEnd));
+        i = matchEnd;
+        plainStart = matchEnd;
+        continue;
+      }
+      i += openLen;
+      continue;
+    }
+
+    i++;
+  }
+
+  if (plainStart < n) {
+    out.push(rewriteCitationsInPlainText(markdownText.slice(plainStart)));
+  }
+  return out.join('');
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // 降级走传统文本选中复制（兼容非 HTTPS 内网或受限 WebView）
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', 'true');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 function extractTextFromReactNode(node: ReactNode): string {
@@ -49,18 +179,25 @@ function CodeBlock({
   children: ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
   const langMatch = className?.match(/language-([\w-]+)/);
   const lang = langMatch ? langMatch[1] : 'text';
   const rawCode = extractTextFromReactNode(children).replace(/\n$/, '');
 
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(rawCode);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      // ignore
-    }
+    const ok = await copyTextToClipboard(rawCode);
+    if (!ok) return;
+    setCopied(true);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setCopied(false), 1600);
   };
 
   return (
@@ -76,7 +213,9 @@ function CodeBlock({
           <span>{copied ? '已复制' : '复制'}</span>
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 text-xs leading-relaxed font-mono">{children}</pre>
+      <pre className="overflow-x-auto p-3 text-xs leading-relaxed font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:rounded-none">
+        {children}
+      </pre>
     </div>
   );
 }
@@ -89,8 +228,17 @@ export function MessageBubble({
   onPreviewImage,
 }: MessageBubbleProps) {
   const [copiedMsg, setCopiedMsg] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
   const isUser = message.role === 'user';
   const references = message.references || [];
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const preparedMarkdown = useMemo(
     () => (isUser ? message.content : transformCitationsOutsideCode(message.content)),
@@ -110,13 +258,11 @@ export function MessageBubble({
 
   const handleCopyMessage = async () => {
     if (!message.content) return;
-    try {
-      await navigator.clipboard.writeText(message.content);
-      setCopiedMsg(true);
-      setTimeout(() => setCopiedMsg(false), 1600);
-    } catch {
-      // ignore
-    }
+    const ok = await copyTextToClipboard(message.content);
+    if (!ok) return;
+    setCopiedMsg(true);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedMsg(false), 1600);
   };
 
   return (
@@ -252,6 +398,22 @@ export function MessageBubble({
             ))}
           </div>
         )}
+
+        {(!message.images || message.images.length === 0) &&
+          typeof message.strippedImageCount === 'number' &&
+          message.strippedImageCount > 0 && (
+            <div
+              className={cn(
+                'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] mb-2',
+                isUser
+                  ? 'bg-white/12 border-white/20 text-white/90'
+                  : 'bg-muted/60 border-border text-muted-foreground'
+              )}
+            >
+              <ImageIcon className="w-3.5 h-3.5 flex-shrink-0" />
+              <span>已附加 {message.strippedImageCount} 张历史图片（超出本地缓存限额未持久化）</span>
+            </div>
+          )}
 
         {!isUser && message.isStreaming && !message.content && message.statusText && (
           <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">

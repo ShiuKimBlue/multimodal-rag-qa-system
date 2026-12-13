@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { BookOpen, FileText, Image as ImageIcon, Layers, Mic } from 'lucide-react';
 import { apiClient } from './api/client';
@@ -148,24 +148,46 @@ function loadSavedConversations(): Conversation[] {
     const raw = localStorage.getItem(STORAGE_KEYS.conversations);
     if (!raw) return [createEmptyConversation()];
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed.map((conv: Conversation) => ({
-        ...conv,
-        messages: Array.isArray(conv.messages)
-          ? conv.messages.map((m) =>
-              m.isStreaming
-                ? {
-                    ...m,
-                    isStreaming: false,
-                    statusText: undefined,
-                    content: m.content || '生成已中断。',
-                  }
-                : m
-            )
-          : [],
-      }));
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return [createEmptyConversation()];
     }
-    return [createEmptyConversation()];
+    const sanitized: Conversation[] = parsed
+      .filter(
+        (conv): conv is Conversation =>
+          Boolean(conv) &&
+          typeof conv === 'object' &&
+          typeof conv.id === 'string' &&
+          conv.id.length > 0 &&
+          Array.isArray(conv.messages)
+      )
+      .map((conv) => ({
+        ...conv,
+        title: typeof conv.title === 'string' && conv.title ? conv.title : '新对话',
+        kbId: typeof conv.kbId === 'string' && conv.kbId ? conv.kbId : APP_META.defaultKbId,
+        updatedAt: typeof conv.updatedAt === 'string' ? conv.updatedAt : new Date().toISOString(),
+        messages: conv.messages
+          .filter(
+            (m): m is ChatMessage =>
+              Boolean(m) &&
+              typeof m === 'object' &&
+              typeof m.id === 'string' &&
+              (m.role === 'user' || m.role === 'assistant')
+          )
+          .map((m) =>
+            m.isStreaming
+              ? {
+                  ...m,
+                  isStreaming: false,
+                  statusText: undefined,
+                  content: m.content || '生成已中断。',
+                }
+              : {
+                  ...m,
+                  content: typeof m.content === 'string' ? m.content : '',
+                }
+          ),
+      }));
+    return sanitized.length > 0 ? sanitized : [createEmptyConversation()];
   } catch {
     return [createEmptyConversation()];
   }
@@ -176,8 +198,12 @@ export default function App() {
   const [initialConvs] = useState<Conversation[]>(loadSavedConversations);
   const [conversations, setConversations] = useState<Conversation[]>(initialConvs);
   const [activeConvId, setActiveConvId] = useState<string>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.activeConvId);
-    return saved && initialConvs.some((c) => c.id === saved) ? saved : initialConvs[0].id;
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.activeConvId);
+      return saved && initialConvs.some((c) => c.id === saved) ? saved : initialConvs[0].id;
+    } catch {
+      return initialConvs[0].id;
+    }
   });
 
   const activeConversation =
@@ -250,6 +276,13 @@ export default function App() {
 
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const chatAbortsRef = useRef<Map<string, AbortController>>(new Map());
+  const audioAbortRef = useRef<AbortController | null>(null);
+  const pdfAbortRef = useRef<AbortController | null>(null);
+  const quotaWarnedRef = useRef(false);
+  const compactStorageRef = useRef(false);
+  const toastSeqRef = useRef(0);
+  const conversationsRef = useRef<Conversation[]>(conversations);
+  conversationsRef.current = conversations;
   const activeConvIdRef = useRef<string>(activeConvId);
   const tourAutoTriggeredRef = useRef(false);
 
@@ -262,15 +295,19 @@ export default function App() {
     return () => {
       aborts.forEach((ctrl) => ctrl.abort());
       aborts.clear();
+      audioAbortRef.current?.abort();
+      pdfAbortRef.current?.abort();
     };
   }, []);
 
   const notify = useCallback(
     (type: ToastNoticeData['type'], title: string, description?: string) => {
-      setToast({ id: `${Date.now()}`, type, title, description });
+      setToast({ id: `${Date.now()}_${++toastSeqRef.current}`, type, title, description });
     },
     []
   );
+
+  const handleCloseToast = useCallback(() => setToast(null), []);
 
   const handleCloseTour = useCallback(() => {
     tourAutoTriggeredRef.current = true;
@@ -283,13 +320,58 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const hasAnyStreaming = conversations.some((conv) =>
+      conv.messages.some((m) => m.isStreaming)
+    );
+    const buildCompact = () =>
+      conversations.map((conv) => ({
+        ...conv,
+        messages: conv.messages.map((m) =>
+          m.images && m.images.length > 0
+            ? {
+                ...m,
+                images: undefined,
+                strippedImageCount: (m.strippedImageCount || 0) + m.images.length,
+              }
+            : m
+        ),
+      }));
+
+    if (hasAnyStreaming && compactStorageRef.current) {
+      try {
+        localStorage.setItem(STORAGE_KEYS.conversations, JSON.stringify(buildCompact()));
+      } catch {
+        // ignore
+      }
+    } else {
+      try {
+        localStorage.setItem(STORAGE_KEYS.conversations, JSON.stringify(conversations));
+        compactStorageRef.current = false;
+      } catch {
+        compactStorageRef.current = true;
+        // 若包含大量 Base64 原图超出浏览器约 5MB 配额，剥离历史图片 dataUrl 保住文本记录与会话切换
+        try {
+          localStorage.setItem(STORAGE_KEYS.conversations, JSON.stringify(buildCompact()));
+          if (!quotaWarnedRef.current) {
+            quotaWarnedRef.current = true;
+            notify(
+              'warning',
+              '本地图片缓存空间已满',
+              '已自动保留全部文字与音频转写记录，图片附件刷新后不再本地留存'
+            );
+          }
+        } catch {
+          // 极端受限或无痕环境静默忽略
+        }
+      }
+    }
+
     try {
-      localStorage.setItem(STORAGE_KEYS.conversations, JSON.stringify(conversations));
       localStorage.setItem(STORAGE_KEYS.activeConvId, activeConvId);
     } catch {
-      // 忽略本地存储空间上限异常
+      // ignore
     }
-  }, [conversations, activeConvId]);
+  }, [conversations, activeConvId, notify]);
 
   const handleSaveSettings = (next: UserProviderSettings) => {
     setProviderSettings(next);
@@ -420,6 +502,12 @@ export default function App() {
   );
 
   const handleUploadImage = (file: File) => {
+    const isImageFile =
+      file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|heic|heif)$/i.test(file.name);
+    if (!isImageFile) {
+      notify('warning', '不支持的文件类型', '请选择 PNG / JPG / WebP 等常见图片格式');
+      return;
+    }
     if (file.size > 8 * 1024 * 1024) {
       notify('warning', '图片过大', '建议上传 8MB 以内的图片');
       return;
@@ -427,20 +515,39 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = (e) => {
       const dataUrl = String(e.target?.result || '');
-      if (!dataUrl.startsWith('data:image')) return;
+      if (!dataUrl.startsWith('data:image')) {
+        notify('error', '图片解析失败', '无法读取所选图片，请更换图片后重试');
+        return;
+      }
       setPendingImages((prev) => [
         ...prev,
         { id: `${Date.now()}_${Math.random()}`, name: file.name, dataUrl },
       ]);
     };
+    reader.onerror = () => {
+      notify('error', '图片读取失败', '读取本地图片文件时出错，请重新选择');
+    };
     reader.readAsDataURL(file);
   };
 
   const handleUploadAudio = async (file: File) => {
+    if (file.size === 0) {
+      notify('warning', '音频文件为空', '请选择有效的音频文件');
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      notify('warning', '音频文件过大', '音频体积超过 25MB 限制，请裁短或压缩后重试');
+      return;
+    }
+    audioAbortRef.current?.abort();
+    const controller = new AbortController();
+    audioAbortRef.current = controller;
+
     setIsTranscribingAudio(true);
     try {
       const res = await apiClient.transcribeAudio(file, providerSettings, {
         diarize: audioDiarize,
+        signal: controller.signal,
       });
       setPendingAudios((prev) => [
         ...prev,
@@ -465,9 +572,14 @@ export default function App() {
         notify('success', 'Qwen3-ASR 转写完成', res.transcription.slice(0, 60));
       }
     } catch (err) {
-      notify('error', '语音转写失败', err instanceof Error ? err.message : undefined);
+      if ((err as Error).name !== 'AbortError') {
+        notify('error', '语音转写失败', err instanceof Error ? err.message : undefined);
+      }
     } finally {
-      setIsTranscribingAudio(false);
+      if (audioAbortRef.current === controller) {
+        audioAbortRef.current = null;
+        setIsTranscribingAudio(false);
+      }
     }
   };
 
@@ -480,6 +592,23 @@ export default function App() {
     kbId: string = selectedKbId,
     parserMode: PdfParserMode = effectivePdfParserMode
   ) => {
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      notify('warning', '仅支持 PDF 文档', '请选择扩展名为 .pdf 的文档上传入库');
+      return;
+    }
+    if (file.size === 0) {
+      notify('warning', 'PDF 文件为空', '请选择有效的 PDF 文档');
+      return;
+    }
+    if (file.size > 30 * 1024 * 1024) {
+      notify('warning', 'PDF 文件过大', 'PDF 体积超过 30MB 上限，请拆分或压缩后重试');
+      return;
+    }
+
+    pdfAbortRef.current?.abort();
+    const controller = new AbortController();
+    pdfAbortRef.current = controller;
+
     setPdfProgress({
       active: true,
       filename: file.name,
@@ -488,7 +617,13 @@ export default function App() {
     });
 
     try {
-      for await (const evt of apiClient.uploadPdfStream(file, kbId, parserMode, providerSettings)) {
+      for await (const evt of apiClient.uploadPdfStream(
+        file,
+        kbId,
+        parserMode,
+        providerSettings,
+        controller.signal
+      )) {
         if (evt.type === 'progress') {
           setPdfProgress({
             active: true,
@@ -508,22 +643,34 @@ export default function App() {
         }
       }
     } catch (err) {
-      notify('error', 'PDF 解析入库失败', err instanceof Error ? err.message : undefined);
+      if ((err as Error).name !== 'AbortError') {
+        notify('error', 'PDF 解析入库失败', err instanceof Error ? err.message : undefined);
+      }
     } finally {
-      setPdfProgress({ active: false, filename: '', progress: 0, message: '' });
+      if (pdfAbortRef.current === controller) {
+        pdfAbortRef.current = null;
+        setPdfProgress({ active: false, filename: '', progress: 0, message: '' });
+      }
     }
   };
 
-  const serializeHistory = (list: ChatMessage[]) =>
-    list.map((m) => ({
+  const serializeHistory = (list: ChatMessage[]) => {
+    const userMsgIndices: number[] = [];
+    list.forEach((m, idx) => {
+      if (m.role === 'user') userMsgIndices.push(idx);
+    });
+    // 与后端上下文策略一致，仅保留最近 2 条用户轮次的图片数据，避免多轮对话触发网关 413
+    const keepImageIndices = new Set(userMsgIndices.slice(-2));
+    return list.map((m, idx) => ({
       role: m.role,
       content: m.content,
-      images: m.images?.map((i) => i.dataUrl),
+      images: keepImageIndices.has(idx) ? m.images?.map((i) => i.dataUrl) : undefined,
       audio_transcriptions: m.audios?.map((a) => ({
         filename: a.filename,
         transcription: a.transcription,
       })),
     }));
+  };
 
   const executeAssistantStream = async ({
     targetConvId,
@@ -552,6 +699,7 @@ export default function App() {
     chatAbortsRef.current.set(targetConvId, controller);
 
     let accumulated = '';
+    let streamCompleted = false;
 
     try {
       for await (const evt of apiClient.streamChat(
@@ -591,6 +739,7 @@ export default function App() {
             )
           );
         } else if (evt.type === 'message_complete') {
+          streamCompleted = true;
           updateConversationMessages(targetConvId, (prev) =>
             prev.map((m) =>
               m.id === assistantId
@@ -609,8 +758,12 @@ export default function App() {
           throw new Error(evt.error);
         }
       }
+
+      if (!streamCompleted && !controller.signal.aborted) {
+        throw new Error('响应流提前中断，未能接收完整回复，请重试。');
+      }
     } catch (err) {
-      const isAbort = (err as Error).name === 'AbortError';
+      const isAbort = (err as Error).name === 'AbortError' || controller.signal.aborted;
       if (isAbort) {
         updateConversationMessages(targetConvId, (prev) =>
           prev.map((m) =>
@@ -645,7 +798,9 @@ export default function App() {
             m.id === assistantId
               ? {
                   ...m,
-                  content: accumulated || `请求未能完成：${msg}`,
+                  content: accumulated
+                    ? `${accumulated}\n\n> ⚠️ ${msg}`
+                    : `请求未能完成：${msg}`,
                   isStreaming: false,
                   statusText: undefined,
                 }
@@ -751,12 +906,22 @@ export default function App() {
     const userMsg = targetConv.messages[assistantIdx - 1];
     if (!userMsg || userMsg.role !== 'user') return;
 
+    const imagesSnapshot = userMsg.images ? [...userMsg.images] : [];
+    const audiosSnapshot = userMsg.audios ? [...userMsg.audios] : [];
+    const hadStrippedImages =
+      imagesSnapshot.length === 0 && (userMsg.strippedImageCount || 0) > 0;
+    if (hadStrippedImages && !userMsg.content.trim() && audiosSnapshot.length === 0) {
+      notify('warning', '原图未持久化保存', '刷新前的图片附件未写入本地缓存，请重新上传图片后再提问');
+      return;
+    }
+    if (hadStrippedImages) {
+      notify('info', '原图未持久化', '历史图片附件未本地保留，本次将基于原文字/音频内容重新回答');
+    }
+
     const targetKbId = selectedKbId;
     const targetModel = effectiveLlmModel;
     const targetSettings: UserProviderSettings = { ...providerSettings, llmModel: targetModel };
     const historySnapshot = serializeHistory(targetConv.messages.slice(0, assistantIdx - 1));
-    const imagesSnapshot = userMsg.images ? [...userMsg.images] : [];
-    const audiosSnapshot = userMsg.audios ? [...userMsg.audios] : [];
 
     setStreamingConvIds((prev) => (prev.includes(targetConvId) ? prev : [...prev, targetConvId]));
     updateConversationMessages(
@@ -817,22 +982,36 @@ export default function App() {
     chatAbortsRef.current.get(id)?.abort();
     chatAbortsRef.current.delete(id);
     setStreamingConvIds((prev) => prev.filter((sid) => sid !== id));
+
+    const remaining = conversationsRef.current.filter((c) => c.id !== id);
+    const fresh =
+      remaining.length === 0
+        ? createEmptyConversation(selectedKbId, {
+            llmModel: effectiveLlmModel,
+            llmBaseUrl: providerSettings.llmBaseUrl,
+            pdfParserMode: effectivePdfParserMode,
+          })
+        : null;
+    const nextList = fresh ? [fresh] : remaining;
+    conversationsRef.current = nextList;
+
+    // 使用函数式 updater 保留后台流并发对其他对话写入的消息更新，同时将导航状态切换放在 updater 外执行
     setConversations((prev) => {
-      const remaining = prev.filter((c) => c.id !== id);
-      if (remaining.length === 0) {
-        const fresh = createEmptyConversation(selectedKbId, {
-          llmModel: effectiveLlmModel,
-          llmBaseUrl: providerSettings.llmBaseUrl,
-          pdfParserMode: effectivePdfParserMode,
-        });
-        setActiveConvId(fresh.id);
-        return [fresh];
-      }
-      if (id === activeConvId) {
-        setActiveConvId(remaining[0].id);
-      }
-      return remaining;
+      const filtered = prev.filter((c) => c.id !== id);
+      return filtered.length > 0 ? filtered : [fresh!];
     });
+
+    if (fresh) {
+      activeConvIdRef.current = fresh.id;
+      setActiveConvId(fresh.id);
+    } else if (id === activeConvIdRef.current) {
+      const nextActive = remaining[0];
+      activeConvIdRef.current = nextActive.id;
+      setActiveConvId(nextActive.id);
+      if (nextActive.kbId) {
+        setSelectedKbId(nextActive.kbId);
+      }
+    }
   };
 
   const handleReferenceClick = (refs: ReferenceItem[], clicked: ReferenceItem) => {
@@ -919,6 +1098,15 @@ export default function App() {
     providerSettings.llmBaseUrl,
     effectivePdfParserMode,
   ]);
+
+  const settingsDialogValue = useMemo(
+    () => ({
+      ...providerSettings,
+      llmModel: effectiveLlmModel,
+      pdfParserMode: effectivePdfParserMode,
+    }),
+    [providerSettings, effectiveLlmModel, effectivePdfParserMode]
+  );
 
   const messages = activeConversation?.messages || [];
 
@@ -1107,11 +1295,19 @@ export default function App() {
                 </div>
               ) : (
                 messages.map((msg, idx) => {
+                  const prevMsg = idx > 0 ? messages[idx - 1] : undefined;
+                  const missingOnlyStrippedImages =
+                    prevMsg?.role === 'user' &&
+                    !prevMsg.content.trim() &&
+                    !(prevMsg.images && prevMsg.images.length > 0) &&
+                    !(prevMsg.audios && prevMsg.audios.length > 0) &&
+                    (prevMsg.strippedImageCount || 0) > 0;
                   const canRetry =
                     msg.role === 'assistant' &&
                     idx === messages.length - 1 &&
                     idx > 0 &&
-                    messages[idx - 1]?.role === 'user' &&
+                    prevMsg?.role === 'user' &&
+                    !missingOnlyStrippedImages &&
                     !msg.isStreaming &&
                     !isActiveStreaming;
                   return (
@@ -1185,11 +1381,7 @@ export default function App() {
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={handleSettingsOpenChange}
-        settings={{
-          ...providerSettings,
-          llmModel: effectiveLlmModel,
-          pdfParserMode: effectivePdfParserMode,
-        }}
+        settings={settingsDialogValue}
         onSave={handleSaveSettings}
       />
 
@@ -1235,7 +1427,7 @@ export default function App() {
         onClose={() => handleCloseTour()}
       />
 
-      <ToastNotice toast={toast} onClose={() => setToast(null)} />
+      <ToastNotice toast={toast} onClose={handleCloseToast} />
       </div>
     </MotionConfig>
   );
