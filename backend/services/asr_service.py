@@ -1,6 +1,8 @@
 import asyncio
 import base64
+import json
 from pathlib import Path
+import time
 from typing import Any, Dict, List, Tuple
 from urllib.parse import urlparse
 import uuid
@@ -9,7 +11,13 @@ import httpx
 from loguru import logger
 from openai import AsyncOpenAI
 
-from core.security import ProviderConfig
+from core.http_utils import (
+    build_no_redirect_http_client,
+    close_async_clients,
+    download_bytes_with_limit,
+    parse_json_response,
+)
+from core.security import ProviderConfig, validate_external_url
 
 
 ALLOWED_AUDIO_MIME: Dict[str, str] = {
@@ -23,6 +31,7 @@ ALLOWED_AUDIO_MIME: Dict[str, str] = {
 }
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # 25MB 上限，保障 Render 512MB 容器内存稳定
+MAX_ASR_RESULT_BYTES = 20 * 1024 * 1024  # 20MB 异步转写 JSON 下载上限
 DIARIZE_POLL_TIMEOUT_SEC = 120.0
 DIARIZE_POLL_INTERVAL_SEC = 1.5
 
@@ -112,6 +121,14 @@ def _parse_diarized_transcript(
         }
         return [seg], ["说话人 1"], f"[00:00] 说话人 1：{joined}"
 
+    raw_sentences = sorted(
+        raw_sentences,
+        key=lambda s: (
+            max(0, int(float(s.get("begin_time") or 0))),
+            max(0, int(float(s.get("end_time") or 0))),
+        ),
+    )
+
     speaker_map: Dict[Any, Tuple[int, str]] = {}
     coalesced: List[Dict[str, Any]] = []
 
@@ -182,16 +199,21 @@ async def _upload_audio_to_dashscope_oss(
         raise ValueError(
             "说话人分离模式需使用阿里云百炼官方 DashScope 接口与 Key，当前网关不支持异步文件上传。"
         )
-    if policy_res.status_code == 401:
+    if policy_res.status_code in (401, 403):
         raise ValueError("ASR API Key 无效或已过期，请检查「模型与 OCR/ASR -> 语音识别」设置。")
     if policy_res.status_code != 200:
-        raise RuntimeError(f"获取临时上传凭证失败 ({policy_res.status_code}): {policy_res.text}")
+        logger.warning(f"DashScope getPolicy 失败: status={policy_res.status_code}")
+        raise RuntimeError(f"获取百炼临时上传凭证失败 (HTTP {policy_res.status_code})，请稍后重试。")
 
-    data = policy_res.json().get("data") or {}
+    policy_body = parse_json_response(policy_res, "百炼上传凭证接口")
+    data = policy_body.get("data") or {}
     upload_host = str(data.get("upload_host") or "").strip()
     upload_dir = str(data.get("upload_dir") or "").strip().strip("/")
     if not upload_host or not upload_dir:
-        raise RuntimeError(f"DashScope 返回上传凭证缺少关键字段: {data}")
+        logger.warning(f"DashScope 上传凭证缺失字段: keys={sorted(data.keys())}")
+        raise RuntimeError("DashScope 返回的上传凭证缺少必要字段，请检查百炼服务状态或稍后重试。")
+
+    oss_post_url = validate_external_url(upload_host, label="百炼临时存储地址").rstrip("/")
 
     safe_filename = f"{uuid.uuid4().hex[:10]}{ext}"
     object_key = f"{upload_dir}/{safe_filename}"
@@ -214,11 +236,16 @@ async def _upload_audio_to_dashscope_oss(
         ]
     )
 
-    oss_res = await client.post(upload_host, files=form_fields)
+    oss_res = await client.post(oss_post_url, files=form_fields)
     if oss_res.status_code not in (200, 204):
-        raise RuntimeError(f"音频上传至临时存储失败 ({oss_res.status_code}): {oss_res.text}")
+        logger.warning(f"上传音频至百炼临时 OSS 失败: status={oss_res.status_code}")
+        raise RuntimeError(f"音频上传至临时存储失败 (HTTP {oss_res.status_code})，请稍后重试。")
 
     return f"oss://{object_key}"
+
+
+def _encode_audio_data_url(audio_bytes: bytes, mime: str) -> str:
+    return f"data:{mime};base64,{base64.b64encode(audio_bytes).decode('ascii')}"
 
 
 async def transcribe_audio_with_qwen_asr(
@@ -229,47 +256,59 @@ async def transcribe_audio_with_qwen_asr(
     """使用 Qwen3-ASR（OpenAI 兼容 input_audio 接口，支持阿里云百炼或中转站）执行普通话/粤语混合语音转写。"""
     ext, mime = _validate_audio_input(audio_bytes, filename, provider)
 
-    b64_data = base64.b64encode(audio_bytes).decode("ascii")
-    data_url = f"data:{mime};base64,{b64_data}"
-
-    client = AsyncOpenAI(
-        api_key=provider.asr_api_key,
-        base_url=provider.asr_base_url,
-        timeout=60.0,
-    )
-
     messages = [
         {
             "role": "user",
             "content": [
                 {
                     "type": "input_audio",
-                    "input_audio": {"data": data_url},
+                    "input_audio": {"data": _encode_audio_data_url(audio_bytes, mime)},
                 }
             ],
         }
     ]
+    audio_size = len(audio_bytes)
+    del audio_bytes
 
-    logger.info(f"调用 Qwen3-ASR 转写音频: {filename} ({len(audio_bytes)} bytes, model={provider.asr_model})")
+    http_client = build_no_redirect_http_client(60.0)
+    client = AsyncOpenAI(
+        api_key=provider.asr_api_key,
+        base_url=provider.asr_base_url,
+        timeout=60.0,
+        http_client=http_client,
+    )
+
+    logger.info(f"调用 Qwen3-ASR 转写音频: {filename} ({audio_size} bytes, model={provider.asr_model})")
 
     try:
-        response = await client.chat.completions.create(
-            model=provider.asr_model,
-            messages=messages,
-            stream=False,
-            extra_body={"asr_options": {"enable_itn": True}},
-        )
-    except Exception as exc:
-        # 部分兼容网关不支持 extra_body 中的 asr_options，降级重试标准调用
-        err_text = str(exc).lower()
-        if "extra_body" in err_text or "asr_options" in err_text or "unknown" in err_text:
+        try:
             response = await client.chat.completions.create(
                 model=provider.asr_model,
                 messages=messages,
                 stream=False,
+                extra_body={"asr_options": {"enable_itn": True}},
             )
-        else:
-            raise
+        except Exception as exc:
+            # 仅针对明确不支持 extra_body/asr_options 参数的兼容网关降级重试
+            err_text = str(exc).lower()
+            if any(
+                marker in err_text
+                for marker in (
+                    "extra_body",
+                    "asr_options",
+                    "unrecognized request argument",
+                    "additional_properties",
+                )
+            ):
+                response = await client.chat.completions.create(
+                    model=provider.asr_model,
+                    messages=messages,
+                    stream=False,
+                )
+            else:
+                raise
+    finally:
+        await close_async_clients(client, http_client)
 
     raw_content = response.choices[0].message.content if response.choices else ""
     transcription = _extract_text_from_completion(raw_content)
@@ -336,31 +375,38 @@ async def transcribe_audio_with_diarization(
                 "parameters": parameters,
             },
         )
+        if submit_res.status_code in (401, 403):
+            raise ValueError("ASR API Key 无效或无权提交说话人分离任务，请检查语音识别设置。")
         if submit_res.status_code in (404, 405):
             raise ValueError(
                 "当前 ASR 网关不支持异步说话人分离接口，请在「模型与 OCR/ASR」填写阿里云百炼地址或关闭「分离说话人」。"
             )
         if submit_res.status_code != 200:
-            raise RuntimeError(f"提交说话人分离任务失败 ({submit_res.status_code}): {submit_res.text}")
+            logger.warning(f"提交说话人分离任务失败: status={submit_res.status_code}")
+            raise RuntimeError(f"提交说话人分离任务失败 (HTTP {submit_res.status_code})，请稍后重试。")
 
-        submit_body = submit_res.json()
+        submit_body = parse_json_response(submit_res, "百炼异步转写提交接口")
         task_id = str((submit_body.get("output") or {}).get("task_id") or "").strip()
         if not task_id:
-            raise RuntimeError(f"百炼未返回有效任务 ID: {submit_body}")
+            logger.warning(f"百炼未返回有效任务 ID: code={submit_body.get('code')}")
+            raise RuntimeError("百炼未返回有效的转写任务 ID，请稍后重试。")
 
-        elapsed = 0.0
+        deadline = time.monotonic() + DIARIZE_POLL_TIMEOUT_SEC
         transcription_url = ""
         inline_output: Dict[str, Any] | None = None
 
-        while elapsed < DIARIZE_POLL_TIMEOUT_SEC:
+        while time.monotonic() < deadline:
             poll_res = await client.get(
                 f"{dashscope_origin}/api/v1/tasks/{task_id}",
                 headers={"Authorization": f"Bearer {provider.asr_api_key}"},
             )
+            if poll_res.status_code in (401, 403):
+                raise ValueError("ASR API Key 无效或无权访问该异步任务，请检查语音识别设置。")
             if poll_res.status_code != 200:
-                raise RuntimeError(f"查询转写任务失败 ({poll_res.status_code}): {poll_res.text}")
+                logger.warning(f"查询转写任务失败: status={poll_res.status_code}, task_id={task_id}")
+                raise RuntimeError(f"查询语音转写任务失败 (HTTP {poll_res.status_code})，请稍后重试。")
 
-            poll_body = poll_res.json()
+            poll_body = parse_json_response(poll_res, "百炼转写任务查询接口")
             output = poll_body.get("output") or {}
             status = str(output.get("task_status") or "").upper()
 
@@ -385,7 +431,6 @@ async def transcribe_audio_with_diarization(
                 raise RuntimeError(f"说话人分离转写失败: {err_msg}")
 
             await asyncio.sleep(DIARIZE_POLL_INTERVAL_SEC)
-            elapsed += DIARIZE_POLL_INTERVAL_SEC
 
         if not transcription_url and inline_output is None:
             raise TimeoutError("说话人分离转写超时，请尝试较短音频或稍后重试。")
@@ -393,11 +438,15 @@ async def transcribe_audio_with_diarization(
         if inline_output is not None:
             result_json = inline_output
         else:
-            # 下载签名 JSON 结果时不附带 DashScope Authorization 头
-            dl_res = await client.get(transcription_url, follow_redirects=True)
-            if dl_res.status_code != 200:
-                raise RuntimeError(f"下载转写结果 JSON 失败 ({dl_res.status_code})")
-            result_json = dl_res.json()
+            safe_result_url = validate_external_url(transcription_url, label="转写结果下载地址")
+            # 下载签名 JSON 结果时不附带 DashScope Authorization 头且限制最大字节防止 OOM
+            raw_json_bytes = await download_bytes_with_limit(
+                client, safe_result_url, MAX_ASR_RESULT_BYTES, "语音转写结果 JSON"
+            )
+            try:
+                result_json = json.loads(raw_json_bytes.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise RuntimeError("转写结果 JSON 解析失败，上游返回内容格式异常。") from exc
 
     segments, speakers, formatted_text = _parse_diarized_transcript(result_json)
     return {

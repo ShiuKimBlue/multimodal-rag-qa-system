@@ -8,7 +8,9 @@ from typing import Any, Dict, List
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+import httpx
 from loguru import logger
+import openai
 from pydantic import BaseModel, Field
 
 from core.config import BACKEND_DIR, settings
@@ -16,6 +18,8 @@ from core.security import demo_rate_limiter, extract_client_ip, resolve_provider
 from core.tracing import configure_langsmith_env
 from services.agent_service import stream_rag_agent_response
 from services.asr_service import (
+    ALLOWED_AUDIO_MIME,
+    MAX_AUDIO_BYTES,
     transcribe_audio_with_diarization,
     transcribe_audio_with_qwen_asr,
 )
@@ -25,6 +29,34 @@ from services.rag_store import rag_store
 
 
 MAX_PDF_BYTES = 30 * 1024 * 1024  # 30MB 上限
+UPLOAD_CHUNK_BYTES = 1024 * 1024  # 1MB 分块流式读取上限控制
+
+
+async def _read_upload_with_limit(
+    upload: UploadFile, max_bytes: int, too_large_detail: str, empty_detail: str
+) -> bytes:
+    """分块读取上传文件并严格限制内存上限，防止超大请求耗尽 Render 512MB 容器内存。"""
+    if upload.size is not None and upload.size > max_bytes:
+        await upload.close()
+        raise HTTPException(status_code=413, detail=too_large_detail)
+
+    buf = bytearray()
+    try:
+        while True:
+            chunk = await upload.read(UPLOAD_CHUNK_BYTES)
+            if not chunk:
+                break
+            if len(buf) + len(chunk) > max_bytes:
+                raise HTTPException(status_code=413, detail=too_large_detail)
+            buf.extend(chunk)
+    finally:
+        await upload.close()
+
+    if not buf:
+        raise HTTPException(status_code=400, detail=empty_detail)
+    data = bytes(buf)
+    del buf
+    return data
 
 
 def _get_pkg_version(name: str) -> str:
@@ -158,7 +190,10 @@ async def list_kb_documents(kb_id: str):
 
 @app.delete("/api/knowledge-bases/{kb_id}/documents/{doc_id}")
 async def delete_kb_document(kb_id: str, doc_id: str):
-    deleted = rag_store.delete_document(kb_id, doc_id)
+    try:
+        deleted = rag_store.delete_document(kb_id, doc_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not deleted:
         raise HTTPException(status_code=404, detail="文档不存在或已被删除")
     return {"success": True, "doc_id": doc_id}
@@ -185,17 +220,25 @@ async def upload_and_index_pdf(
     """解析 PDF（PyMuPDF 快通道或 MinerU v4 高精度通道），切分并持久化入库，流式推送进度。"""
     filename = file.filename or "document.pdf"
     if Path(filename).suffix.lower() != ".pdf":
+        await file.close()
         raise HTTPException(status_code=400, detail="仅支持上传 PDF 格式文档")
 
-    pdf_bytes = await file.read()
-    if not pdf_bytes:
-        raise HTTPException(status_code=400, detail="上传的 PDF 文件为空")
-    if len(pdf_bytes) > MAX_PDF_BYTES:
-        raise HTTPException(status_code=400, detail="PDF 文件体积超过 30MB 上限")
+    try:
+        provider = resolve_provider_config(request.headers)
+        uses_demo_embedding = provider.using_demo_embedding and bool(settings.embedding_api_key.strip())
+        if (parser_mode.strip().lower() == "mineru" and provider.using_demo_mineru) or uses_demo_embedding:
+            # 先于读取 30MB 请求体做限流校验，防止恶意高频大文件占满内存与带宽
+            demo_rate_limiter.check_and_consume(extract_client_ip(request))
+    except Exception:
+        await file.close()
+        raise
 
-    provider = resolve_provider_config(request.headers)
-    if parser_mode.strip().lower() == "mineru" and provider.using_demo_mineru:
-        demo_rate_limiter.check_and_consume(extract_client_ip(request))
+    pdf_bytes = await _read_upload_with_limit(
+        file,
+        MAX_PDF_BYTES,
+        too_large_detail="PDF 文件体积超过 30MB 上限",
+        empty_detail="上传的 PDF 文件为空",
+    )
 
     queue: asyncio.Queue[Dict[str, Any] | None] = asyncio.Queue()
 
@@ -221,9 +264,15 @@ async def upload_and_index_pdf(
             )
             await on_progress("done", 100, f"入库完成，共生成 {doc_info['chunk_count']} 个可检索切片")
             await queue.put({"type": "complete", "document": doc_info, "kb_id": doc_info["kb_id"]})
-        except Exception as exc:
-            logger.error(f"PDF 解析入库失败 ({filename}): {exc}")
+        except (ValueError, RuntimeError, TimeoutError) as exc:
+            logger.error(f"PDF 解析入库失败 ({filename}): {type(exc).__name__}: {exc}")
             await queue.put({"type": "error", "error": str(exc)})
+        except (httpx.TimeoutException, openai.APITimeoutError) as exc:
+            logger.error(f"PDF 解析请求超时 ({filename}): {type(exc).__name__}: {exc}")
+            await queue.put({"type": "error", "error": "PDF 解析服务请求超时，请稍后重试。"})
+        except Exception as exc:
+            logger.error(f"PDF 解析入库异常 ({filename}): {type(exc).__name__}: {exc}")
+            await queue.put({"type": "error", "error": "PDF 解析入库过程中发生异常，请检查文件完整性或稍后重试。"})
         finally:
             await queue.put(None)
 
@@ -255,12 +304,35 @@ async def transcribe_audio(
     speaker_count: int = Form(default=0),
 ):
     """使用 Qwen3-ASR 识别普通话/粤语语音，或按需启用 Fun-ASR 多说话人分离转写。"""
-    provider = resolve_provider_config(request.headers)
-    if provider.using_demo_asr:
-        demo_rate_limiter.check_and_consume(extract_client_ip(request))
-
-    audio_bytes = await file.read()
     filename = file.filename or "audio.mp3"
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_AUDIO_MIME:
+        await file.close()
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的音频格式 {ext or '(未知)'}，支持格式：{', '.join(sorted(ALLOWED_AUDIO_MIME.keys()))}",
+        )
+
+    try:
+        provider = resolve_provider_config(request.headers)
+        if not provider.asr_api_key:
+            raise HTTPException(
+                status_code=400,
+                detail="语音识别需要 Qwen3-ASR / Fun-ASR API Key（阿里云百炼或兼容中转站），请点击「模型与 OCR/ASR」填写，或配置后端 ASR_API_KEY。",
+            )
+        if provider.using_demo_asr:
+            # 先于读取 25MB 音频流做限流校验，防止高频大文件请求耗尽内存
+            demo_rate_limiter.check_and_consume(extract_client_ip(request))
+    except Exception:
+        await file.close()
+        raise
+
+    audio_bytes = await _read_upload_with_limit(
+        file,
+        MAX_AUDIO_BYTES,
+        too_large_detail="音频文件过大（超过 25MB 限制），请裁短或压缩后重试。",
+        empty_detail="音频文件为空",
+    )
     try:
         if diarize:
             result = await transcribe_audio_with_diarization(
@@ -278,18 +350,23 @@ async def transcribe_audio(
         return {"success": True, **result}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except TimeoutError as exc:
-        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except (TimeoutError, httpx.TimeoutException, openai.APITimeoutError) as exc:
+        logger.warning(f"音频转写超时 ({filename}): {type(exc).__name__}")
+        raise HTTPException(status_code=504, detail="语音转写超时，请尝试较短音频或稍后重试。") from exc
+    except RuntimeError as exc:
+        logger.error(f"音频转写服务返回错误 ({filename}): {exc}")
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:
-        logger.error(f"音频转写失败: {exc}")
-        raise HTTPException(status_code=500, detail=f"语音转写失败: {exc}") from exc
+        logger.error(f"音频转写异常 ({filename}): {type(exc).__name__}: {exc}")
+        raise HTTPException(status_code=500, detail="语音转写服务暂不可用，请检查 ASR 配置或稍后重试。") from exc
 
 
 @app.post("/api/chat/stream")
 async def chat_stream(request: Request, payload: ChatRequest):
     """基于持久化 RAG 知识库的 LangChain Agent 流式对话接口。"""
     provider = resolve_provider_config(request.headers, payload.model)
-    if provider.using_demo_llm:
+    uses_demo_embedding = provider.using_demo_embedding and bool(settings.embedding_api_key.strip())
+    if provider.using_demo_llm or uses_demo_embedding:
         demo_rate_limiter.check_and_consume(extract_client_ip(request))
 
     history_dicts = [

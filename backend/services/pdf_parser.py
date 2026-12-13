@@ -10,6 +10,22 @@ import httpx
 import pymupdf
 from loguru import logger
 
+from core.http_utils import download_bytes_with_limit, parse_json_response
+from core.security import validate_external_url
+
+
+MAX_MINERU_ZIP_BYTES = 50 * 1024 * 1024  # 50MB 结果压缩包上限
+MAX_MINERU_MEMBER_BYTES = 20 * 1024 * 1024  # 20MB 单文本解压上限
+
+
+def _read_zip_member_bounded(zf: zipfile.ZipFile, member_name: str, limit: int) -> bytes:
+    """限制真实解压输出字节数，避免 ZIP 头伪造 file_size 导致压缩炸弹 OOM。"""
+    with zf.open(member_name) as fp:
+        data = fp.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("MinerU 解析结果单文本体积过大，超出安全限制。")
+    return data
+
 
 ProgressCallback = Callable[[str, int, str], Awaitable[None]]
 
@@ -29,14 +45,21 @@ class ParsedDocument:
 
 
 def _parse_with_pymupdf_sync(pdf_bytes: bytes, filename: str) -> ParsedDocument:
-    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    except (pymupdf.FileDataError, RuntimeError) as exc:
+        raise ValueError("无法打开该 PDF，文件可能已损坏或格式不受支持。") from exc
+    try:
+        if getattr(doc, "needs_pass", False):
+            raise ValueError("该 PDF 已加密受密码保护，请先解除密码后再上传。")
         page_count = len(doc)
         pages: List[ParsedPage] = []
         for idx, page in enumerate(doc, start=1):
             text = (page.get_text("text") or "").strip()
             if text:
                 pages.append(ParsedPage(page_number=idx, text=text))
+    except (pymupdf.FileDataError, RuntimeError) as exc:
+        raise ValueError("PDF 页面文本解析失败，文件可能已损坏。") from exc
     finally:
         doc.close()
 
@@ -69,19 +92,34 @@ def _extract_pages_from_mineru_zip(zip_bytes: bytes, fallback_page_count: int) -
     pages_map: dict[int, list[str]] = {}
     markdown_fallback = ""
 
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("MinerU 返回的结果压缩包已损坏，请稍后重试。") from exc
+
+    with zf:
         names = zf.namelist()
         content_list_files = [n for n in names if n.endswith("_content_list.json") or n.endswith("content_list.json")]
         md_files = [n for n in names if n.endswith(".md")]
 
         if content_list_files:
-            raw_json = zf.read(content_list_files[0]).decode("utf-8", errors="ignore")
-            items = json.loads(raw_json)
+            raw_json = _read_zip_member_bounded(
+                zf, content_list_files[0], MAX_MINERU_MEMBER_BYTES
+            ).decode("utf-8", errors="ignore")
+            try:
+                items = json.loads(raw_json)
+            except json.JSONDecodeError as exc:
+                raise ValueError("MinerU 解析结果 JSON 格式无效。") from exc
             if isinstance(items, list):
                 for item in items:
                     if not isinstance(item, dict):
                         continue
-                    page_num = int(item.get("page_idx", 0)) + 1
+                    raw_idx = item.get("page_idx", 0)
+                    try:
+                        page_num = (int(raw_idx) if raw_idx is not None else 0) + 1
+                    except (TypeError, ValueError):
+                        page_num = 1
+                    page_num = max(1, page_num)
                     parts: list[str] = []
                     for key in ("text", "table_body"):
                         val = item.get(key)
@@ -99,7 +137,11 @@ def _extract_pages_from_mineru_zip(zip_bytes: bytes, fallback_page_count: int) -
         if not pages_map and md_files:
             # 优先选体积最大的主 Markdown
             main_md = max(md_files, key=lambda n: zf.getinfo(n).file_size)
-            markdown_fallback = zf.read(main_md).decode("utf-8", errors="ignore").strip()
+            markdown_fallback = (
+                _read_zip_member_bounded(zf, main_md, MAX_MINERU_MEMBER_BYTES)
+                .decode("utf-8", errors="ignore")
+                .strip()
+            )
 
     if pages_map:
         return [
@@ -151,47 +193,61 @@ async def _parse_with_mineru_v4(
                 "model_version": "vlm",
             },
         )
+        if init_res.status_code in (401, 403):
+            raise ValueError("MinerU API Token 无效或已过期，请检查「模型与 OCR/ASR -> PDF & 向量」设置。")
         if init_res.status_code != 200:
-            raise RuntimeError(f"MinerU 申请上传链接失败 ({init_res.status_code}): {init_res.text[:200]}")
+            logger.warning(f"MinerU 申请上传链接失败: status={init_res.status_code}")
+            raise RuntimeError(f"MinerU 申请上传链接失败 (HTTP {init_res.status_code})，请稍后重试。")
 
-        init_json = init_res.json()
+        init_json = parse_json_response(init_res, "MinerU")
         if init_json.get("code") != 0:
-            raise RuntimeError(f"MinerU 接口返回错误: {init_json.get('msg', init_json)}")
+            raise RuntimeError(f"MinerU 接口返回错误: {init_json.get('msg', '未知错误')}")
 
-        batch_id = init_json["data"]["batch_id"]
-        upload_urls = init_json["data"]["file_urls"]
-        if not upload_urls:
+        data_obj = init_json.get("data") or {}
+        batch_id = data_obj.get("batch_id")
+        upload_urls = data_obj.get("file_urls") or []
+        if not batch_id or not upload_urls:
             raise RuntimeError("MinerU 未返回可用的预签名上传地址")
 
+        safe_upload_url = validate_external_url(upload_urls[0], label="MinerU 预签名上传地址")
         if on_progress:
             await on_progress("parsing", 35, "正在上传 PDF 至 MinerU 云端解析队列...")
 
         # 预签名 PUT 禁止附带 Authorization 或多余 Content-Type 头，防止签名校验 403
-        put_res = await client.put(upload_urls[0], content=pdf_bytes)
+        put_res = await client.put(safe_upload_url, content=pdf_bytes)
         if put_res.status_code not in (200, 201):
-            raise RuntimeError(f"MinerU 文件上传失败 ({put_res.status_code}): {put_res.text[:200]}")
+            logger.warning(f"MinerU 文件上传失败: status={put_res.status_code}")
+            raise RuntimeError(f"MinerU 文件上传失败 (HTTP {put_res.status_code})")
 
         poll_url = f"{base}/api/v4/extract-results/batch/{batch_id}"
         deadline = time.monotonic() + 180.0
         zip_url = ""
+        done_without_url = False
         poll_tick = 0
 
         while time.monotonic() < deadline:
             await asyncio.sleep(2.5)
             poll_tick += 1
             poll_res = await client.get(poll_url, headers={"Authorization": f"Bearer {api_key}"})
+            if poll_res.status_code in (401, 403):
+                raise ValueError("MinerU API Token 无效或无权查询解析结果。")
+            if poll_res.status_code == 404:
+                raise RuntimeError("MinerU 解析任务不存在或已过期，请重新上传。")
             if poll_res.status_code != 200:
                 continue
-            poll_json = poll_res.json()
+            poll_json = parse_json_response(poll_res, "MinerU")
             if poll_json.get("code") != 0:
-                continue
-            results = poll_json.get("data", {}).get("extract_result", [])
+                msg = poll_json.get("msg") or "查询状态异常"
+                raise RuntimeError(f"MinerU 任务查询失败: {msg}")
+            results = (poll_json.get("data") or {}).get("extract_result") or []
             if not results:
                 continue
             item = results[0]
             state = item.get("state", "")
             if state == "done":
-                zip_url = item.get("full_zip_url", "")
+                zip_url = str(item.get("full_zip_url") or "").strip()
+                if not zip_url:
+                    done_without_url = True
                 break
             if state in ("failed", "error"):
                 raise RuntimeError(f"MinerU 解析失败: {item.get('err_msg', '未知错误')}")
@@ -200,17 +256,20 @@ async def _parse_with_mineru_v4(
                 pct = min(65, 40 + poll_tick * 2)
                 await on_progress("parsing", pct, f"MinerU v4 正在深度解析文档（状态: {state}）...")
 
+        if done_without_url:
+            raise RuntimeError("MinerU 解析已完成但未返回结果下载地址，请稍后重试。")
         if not zip_url:
             raise TimeoutError("MinerU v4 解析超时（超过 180 秒），请稍后重试或改用 PyMuPDF 模式。")
 
+        safe_zip_url = validate_external_url(zip_url, label="MinerU 解析结果地址")
         if on_progress:
             await on_progress("parsing", 70, "正在下载并提取 MinerU 结构化结果...")
 
-        zip_res = await client.get(zip_url)
-        if zip_res.status_code != 200:
-            raise RuntimeError(f"下载 MinerU 解析结果失败 ({zip_res.status_code})")
+        zip_bytes = await download_bytes_with_limit(
+            client, safe_zip_url, MAX_MINERU_ZIP_BYTES, "MinerU 解析结果压缩包"
+        )
 
-    pages = await asyncio.to_thread(_extract_pages_from_mineru_zip, zip_res.content, page_count)
+    pages = await asyncio.to_thread(_extract_pages_from_mineru_zip, zip_bytes, page_count)
     return ParsedDocument(
         filename=filename,
         parser_mode="mineru",

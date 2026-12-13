@@ -1,12 +1,16 @@
+import re
 from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Tuple
 
+import httpx
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from loguru import logger
+import openai
 
 from core.config import settings
+from core.http_utils import build_no_redirect_http_client, close_async_clients
 from core.security import ProviderConfig
 from core.tracing import build_run_config
 from services.rag_store import rag_store
@@ -242,15 +246,26 @@ def build_langchain_messages(
 
 
 def _format_friendly_llm_error(exc: Exception, model_name: str, has_images: bool) -> str:
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException, openai.APITimeoutError)):
+        return "模型服务响应超时，请稍后重试或切换其他模型。"
+    status = getattr(exc, "status_code", None)
     msg = str(exc)
     lower = msg.lower()
     if has_images and any(k in lower for k in ("image_url", "multimodal", "vision", "unknown variant")):
         return f"当前模型 ({model_name}) 不支持图片输入，请在「设置」或顶栏切换为支持视觉的模型（如 deepseek-flash / LongCat-2.5 / gpt-4o）。"
-    if "401" in lower or "unauthorized" in lower or "authentication" in lower or "api key" in lower:
+    if (
+        status in (401, 403)
+        or re.search(r"\b(?:401|403)\b", lower)
+        or "unauthorized" in lower
+        or "authentication" in lower
+        or "api key" in lower
+    ):
         return "API Key 认证失败，请检查「设置」中的 API Key 与 Base URL 是否匹配。"
-    if "429" in lower or "rate limit" in lower:
+    if status == 429 or re.search(r"\b429\b", lower) or "rate limit" in lower:
         return "上游模型接口触发限流，请稍后再试或切换其他模型。"
-    return f"模型调用失败: {msg}"
+    if isinstance(exc, openai.APIStatusError):
+        return f"上游模型网关返回异常 (HTTP {status or '未知'})，请检查模型 ID 或接口配置。"
+    return "模型调用失败，请检查模型配置、网络连接或稍后重试。"
 
 
 async def stream_rag_agent_response(
@@ -305,45 +320,51 @@ async def stream_rag_agent_response(
             )
         return "\n\n---\n\n".join(formatted_blocks)
 
-    chat_model = ChatOpenAI(
-        model=provider.llm_model,
-        api_key=provider.llm_api_key,
-        base_url=provider.llm_base_url,
-        temperature=settings.temperature,
-        max_tokens=settings.max_tokens,
-        streaming=True,
-        timeout=60.0,
-    )
-
-    agent = create_agent(
-        model=chat_model,
-        tools=[retrieve_knowledge],
-        system_prompt=SYSTEM_PROMPT,
-    )
-
-    lc_messages = build_langchain_messages(
-        history=history,
-        current_message=message,
-        images=images,
-        audios=audio_transcriptions,
-    )
-
-    run_config = build_run_config(
-        thread_id=thread_id,
-        kb_id=kb_id,
-        model_name=provider.llm_model,
-        demo_mode=provider.using_demo_llm,
-        has_images=bool(images),
-        has_audio=bool(audio_transcriptions),
-    )
-
-    full_response = ""
-    reasoning_notified = False
-    citation_normalizer = _CitationStreamNormalizer(retrieved_chunks)
-
     yield {"type": "status", "stage": "thinking", "message": "Agent 正在分析问题并按需检索知识库..."}
 
+    http_async_client = build_no_redirect_http_client(60.0)
+    history_user_msgs = [item for item in history if item.get("role") == "user"][-2:]
+    has_any_images = bool(images) or any(bool(item.get("images")) for item in history_user_msgs)
+
     try:
+        chat_model = ChatOpenAI(
+            model=provider.llm_model,
+            api_key=provider.llm_api_key,
+            base_url=provider.llm_base_url,
+            temperature=settings.temperature,
+            max_tokens=settings.max_tokens,
+            streaming=True,
+            timeout=60.0,
+            max_retries=1,
+            http_async_client=http_async_client,
+        )
+
+        agent = create_agent(
+            model=chat_model,
+            tools=[retrieve_knowledge],
+            system_prompt=SYSTEM_PROMPT,
+        )
+
+        lc_messages = build_langchain_messages(
+            history=history,
+            current_message=message,
+            images=images,
+            audios=audio_transcriptions,
+        )
+
+        run_config = build_run_config(
+            thread_id=thread_id,
+            kb_id=kb_id,
+            model_name=provider.llm_model,
+            demo_mode=provider.using_demo_llm,
+            has_images=has_any_images,
+            has_audio=bool(audio_transcriptions),
+        )
+
+        full_response = ""
+        reasoning_notified = False
+        citation_normalizer = _CitationStreamNormalizer(retrieved_chunks)
+
         async for mode, payload in agent.astream(
             {"messages": lc_messages},
             config=run_config,
@@ -408,5 +429,7 @@ async def stream_rag_agent_response(
         logger.error(f"Agent 流式响应异常: {type(exc).__name__}: {exc}")
         yield {
             "type": "error",
-            "error": _format_friendly_llm_error(exc, provider.llm_model, bool(images)),
+            "error": _format_friendly_llm_error(exc, provider.llm_model, has_any_images),
         }
+    finally:
+        await close_async_clients(http_async_client)

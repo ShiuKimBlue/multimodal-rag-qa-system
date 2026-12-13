@@ -1,12 +1,14 @@
 import asyncio
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import math
+from pathlib import Path
 import re
 import sqlite3
 import threading
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 import jieba
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -18,6 +20,7 @@ from qdrant_client.http import models as qdrant_models
 from rank_bm25 import BM25Okapi
 
 from core.config import settings
+from core.http_utils import build_no_redirect_http_client, close_async_clients
 from core.security import ProviderConfig
 from services.demo_seed import DEMO_KB_IDS, get_demo_knowledge_bases
 from services.pdf_parser import ParsedDocument
@@ -64,6 +67,11 @@ class HybridRAGStore:
             chunk_overlap=120,
             separators=["\n\n", "\n", "。", "！", "？", "；", " ", ""],
         )
+        self._memory_conn: Optional[sqlite3.Connection] = None
+        if self.db_path == ":memory:":
+            self._memory_conn = sqlite3.connect(":memory:", check_same_thread=False)
+            self._memory_conn.row_factory = sqlite3.Row
+            self._memory_conn.execute("PRAGMA foreign_keys = ON")
         self._qdrant: Optional[QdrantClient] = None
         if settings.qdrant_enabled:
             try:
@@ -79,14 +87,30 @@ class HybridRAGStore:
 
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        if self._memory_conn is not None:
+            try:
+                yield self._memory_conn
+            except Exception:
+                self._memory_conn.rollback()
+                raise
+            return
+
         conn = sqlite3.connect(self.db_path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        return conn
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            yield conn
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def _init_schema(self) -> None:
         if self.db_path != ":memory:":
-            settings.data_dir.mkdir(parents=True, exist_ok=True)
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         with self._lock, self._connect() as conn:
             conn.executescript(
                 """
@@ -145,13 +169,17 @@ class HybridRAGStore:
                         (kb_id, kb_seed["name"], kb_seed["description"], now, now),
                     )
 
-                doc_count_row = conn.execute(
-                    "SELECT COUNT(*) AS cnt FROM documents WHERE kb_id = ?", (kb_id,)
-                ).fetchone()
-                if doc_count_row and doc_count_row["cnt"] > 0:
+                existing_docs = {
+                    row["doc_id"]
+                    for row in conn.execute(
+                        "SELECT doc_id FROM documents WHERE kb_id = ?", (kb_id,)
+                    ).fetchall()
+                }
+                missing_docs = [d for d in kb_seed["documents"] if d["doc_id"] not in existing_docs]
+                if not missing_docs:
                     continue
 
-                for seed_doc in kb_seed["documents"]:
+                for seed_doc in missing_docs:
                     doc_id = seed_doc["doc_id"]
                     filename = seed_doc["filename"]
                     parser_mode = seed_doc["parser_mode"]
@@ -202,12 +230,9 @@ class HybridRAGStore:
             rows = conn.execute(
                 """
                 SELECT kb.id, kb.name, kb.description, kb.is_demo, kb.updated_at,
-                       COUNT(DISTINCT d.doc_id) AS doc_count,
-                       COUNT(c.id) AS chunk_count
+                       (SELECT COUNT(*) FROM documents d WHERE d.kb_id = kb.id) AS doc_count,
+                       (SELECT COUNT(*) FROM chunks c WHERE c.kb_id = kb.id) AS chunk_count
                 FROM knowledge_bases kb
-                LEFT JOIN documents d ON d.kb_id = kb.id
-                LEFT JOIN chunks c ON c.kb_id = kb.id
-                GROUP BY kb.id
                 ORDER BY kb.is_demo DESC, kb.updated_at DESC
                 """
             ).fetchall()
@@ -267,7 +292,15 @@ class HybridRAGStore:
         return [dict(r) for r in rows]
 
     def delete_document(self, kb_id: str, doc_id: str) -> bool:
+        """删除自定义知识库中的单个文档（保护内置演示库文档不被删除）。"""
+        if kb_id in DEMO_KB_IDS:
+            raise ValueError("内置演示知识库文档不允许删除")
         with self._lock, self._connect() as conn:
+            kb_row = conn.execute(
+                "SELECT is_demo FROM knowledge_bases WHERE id = ?", (kb_id,)
+            ).fetchone()
+            if kb_row and kb_row["is_demo"]:
+                raise ValueError("内置演示知识库文档不允许删除")
             cur = conn.execute(
                 "DELETE FROM chunks WHERE kb_id = ? AND doc_id = ?", (kb_id, doc_id)
             )
@@ -342,10 +375,12 @@ class HybridRAGStore:
         if not texts or not provider or not provider.embedding_api_key:
             return None
 
+        http_client = build_no_redirect_http_client(30.0)
         client = AsyncOpenAI(
             api_key=provider.embedding_api_key,
             base_url=provider.embedding_base_url,
             timeout=30.0,
+            http_client=http_client,
         )
         vectors: List[List[float]] = []
         batch_size = 20
@@ -362,6 +397,21 @@ class HybridRAGStore:
         except Exception as exc:
             logger.warning(f"Embedding 计算失败，自动降级为 BM25 关键词检索: {exc}")
             return None
+        finally:
+            await close_async_clients(client, http_client)
+
+    def _ensure_qdrant_payload_indexes(self, collection: str) -> None:
+        if self._qdrant is None:
+            return
+        for field_name in ("kb_id", "doc_id"):
+            try:
+                self._qdrant.create_payload_index(
+                    collection_name=collection,
+                    field_name=field_name,
+                    field_schema=qdrant_models.PayloadSchemaType.KEYWORD,
+                )
+            except Exception as exc:
+                logger.debug(f"Qdrant payload index ({field_name}) 跳过或已存在: {exc}")
 
     def _upsert_qdrant_sync(self, records: List[Dict[str, Any]]) -> None:
         if self._qdrant is None:
@@ -379,6 +429,21 @@ class HybridRAGStore:
                     distance=qdrant_models.Distance.COSINE,
                 ),
             )
+            self._ensure_qdrant_payload_indexes(collection)
+        else:
+            try:
+                info = self._qdrant.get_collection(collection)
+                vectors_cfg = getattr(getattr(info, "config", None), "params", None)
+                vectors_spec = getattr(vectors_cfg, "vectors", None)
+                existing_dim = getattr(vectors_spec, "size", None)
+                if isinstance(existing_dim, int) and existing_dim != dim:
+                    logger.warning(
+                        f"Qdrant 集合 {collection} 维度 ({existing_dim}) 与当前 Embedding 维度 ({dim}) 不一致，跳过同步以保护现有向量"
+                    )
+                    return
+            except Exception as exc:
+                logger.debug(f"读取 Qdrant 集合信息失败，尝试继续 upsert: {exc}")
+            self._ensure_qdrant_payload_indexes(collection)
         points = [
             qdrant_models.PointStruct(
                 id=str(uuid.uuid5(uuid.NAMESPACE_DNS, rec["id"])),
@@ -601,18 +666,22 @@ class HybridRAGStore:
             for idx in range(len(chunks))
         ]
 
-        query_vecs = await self._compute_embeddings([query], provider)
-        query_vec = query_vecs[0] if query_vecs else None
+        has_local_vectors = any(bool(ch["embedding"]) for ch in chunks)
+        query_vec = None
+        if has_local_vectors or self._qdrant is not None:
+            query_vecs = await self._compute_embeddings([query], provider)
+            query_vec = query_vecs[0] if query_vecs else None
 
         dense_scores = [0.0] * len(chunks)
+        chunk_has_dense = [False] * len(chunks)
         has_dense = False
         if query_vec:
-            # 对尚无向量的旧块（如种子演示块），仅当配置了 Embedding 时可按需走向量比对或直接混合已向量化块
             for idx, ch in enumerate(chunks):
                 if ch["embedding"] and len(ch["embedding"]) == len(query_vec):
                     has_dense = True
+                    chunk_has_dense[idx] = True
                     sim = _cosine_similarity(query_vec, ch["embedding"])
-                    dense_scores[idx] = max(0.0, (sim + 1.0) / 2.0)
+                    dense_scores[idx] = max(0.0, sim)
 
             if self._qdrant is not None:
                 try:
@@ -624,14 +693,22 @@ class HybridRAGStore:
                         has_dense = True
                         for idx, ch in enumerate(chunks):
                             if ch["id"] in qdrant_map:
+                                chunk_has_dense[idx] = True
                                 dense_scores[idx] = max(dense_scores[idx], max(0.0, qdrant_map[ch["id"]]))
                 except Exception as exc:
                     logger.warning(f"Qdrant 查询失败，继续使用本地融合检索: {exc}")
 
+        all_dense = has_dense and all(chunk_has_dense)
         scored: List[tuple[float, Dict[str, Any]]] = []
         for idx, ch in enumerate(chunks):
-            if has_dense and (chunks[idx]["embedding"] or dense_scores[idx] > 0.0):
+            if all_dense:
                 final_score = 0.65 * dense_scores[idx] + 0.35 * sparse_scores[idx]
+            elif has_dense:
+                if chunk_has_dense[idx]:
+                    # 混合库（如演示库内新增了向量文档）避免高稀疏命中被无向量块反超
+                    final_score = max(sparse_scores[idx] * 0.85, 0.65 * dense_scores[idx] + 0.35 * sparse_scores[idx])
+                else:
+                    final_score = sparse_scores[idx] * 0.85
             else:
                 final_score = sparse_scores[idx]
             if not math.isfinite(final_score):
@@ -664,6 +741,7 @@ class HybridRAGStore:
         collection = settings.qdrant_collection
         if not self._qdrant.collection_exists(collection):
             return 0
+        self._ensure_qdrant_payload_indexes(collection)
 
         restored = 0
         offset = None
@@ -680,6 +758,7 @@ class HybridRAGStore:
                 break
 
             with self._lock, self._connect() as conn:
+                touched_docs: set[str] = set()
                 for pt in points:
                     payload = pt.payload or {}
                     chunk_key = payload.get("chunk_key")
@@ -687,6 +766,7 @@ class HybridRAGStore:
                     doc_id = payload.get("doc_id")
                     if not chunk_key or not kb_id or not doc_id:
                         continue
+                    touched_docs.add(doc_id)
 
                     conn.execute(
                         """
@@ -730,14 +810,18 @@ class HybridRAGStore:
                     if cur.rowcount > 0:
                         restored += 1
 
-                # 重新对齐恢复文档的页数与切片统计
-                conn.execute(
-                    """
-                    UPDATE documents
-                    SET chunk_count = (SELECT COUNT(*) FROM chunks WHERE chunks.doc_id = documents.doc_id),
-                        page_count = COALESCE((SELECT MAX(page_number) FROM chunks WHERE chunks.doc_id = documents.doc_id), 1)
-                    """
-                )
+                # 仅重算本次从 Qdrant 同步涉及的文档统计，避免改动未上云的本地文档
+                if touched_docs:
+                    placeholders = ", ".join("?" for _ in touched_docs)
+                    conn.execute(
+                        f"""
+                        UPDATE documents
+                        SET chunk_count = (SELECT COUNT(*) FROM chunks WHERE chunks.doc_id = documents.doc_id),
+                            page_count = COALESCE((SELECT MAX(page_number) FROM chunks WHERE chunks.doc_id = documents.doc_id), 1)
+                        WHERE doc_id IN ({placeholders})
+                        """,
+                        tuple(touched_docs),
+                    )
                 conn.commit()
 
             if offset is None:

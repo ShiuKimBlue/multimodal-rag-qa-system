@@ -173,7 +173,9 @@ export const apiClient = {
       `${API_BASE_URL}/api/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}`,
       { method: 'DELETE' }
     );
-    if (!res.ok) throw new Error(`删除文档失败 (${res.status})`);
+    if (!res.ok) {
+      throw new Error(await extractHttpError(res, `删除文档失败 (${res.status})`));
+    }
   },
 
   async deleteKnowledgeBase(kbId: string): Promise<void> {

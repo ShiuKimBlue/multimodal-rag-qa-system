@@ -24,6 +24,7 @@ def build_run_config(
     """构造安全的 LangChain/LangSmith RunnableConfig（绝不写入任何 API Key 或原始二进制内容）。"""
     return {
         "run_name": "multimodal_rag_agent_chat",
+        "recursion_limit": 12,
         "tags": [
             "multimodal-rag",
             "demo" if demo_mode else "custom-provider",
